@@ -153,6 +153,39 @@ class LLMGateway:
         assert last is not None
         raise last
 
+    def _read_stream(self, resp, structured: bool) -> str:
+        """Join Ollama NDJSON chunks. Streaming makes the socket timeout an idle timeout,
+        so long but healthy generations are not cut off."""
+        # shortcut: no total deadline; num_predict bounds output, idle timeout bounds stalls
+        parts: list[str] = []
+        size = 0
+        try:
+            while line := resp.readline(MAX_BODY + 1):
+                if len(line) > MAX_BODY:
+                    raise _Fail("response exceeded 64 KB", False)
+                try:
+                    obj = json.loads(line.decode("utf-8"))
+                    err = obj.get("error")
+                    piece = "" if err else obj["message"]["content"]
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    raise _Fail("bad stream line", True) from None
+                if err:
+                    raise _Fail(f"Ollama error: {err}", True)
+                if not isinstance(piece, str):
+                    raise _Fail("bad stream line", True)
+                size += len(piece.encode("utf-8"))
+                if size > MAX_BODY:
+                    raise _Fail("response exceeded 64 KB", False)
+                parts.append(piece)
+                if obj.get("done"):
+                    if structured and obj.get("done_reason") == "length":
+                        raise _Fail("output truncated at num_predict", True)
+                    return "".join(parts)
+            raise _Fail("stream ended before done", True)
+        except _Fail:
+            self._loaded = False  # Ollama may have dropped the model: reload on retry
+            raise
+
     def _post(self, provider: str, prompt: Prompt, messages: list[dict]) -> str:
         s = self.s
         schema = prompt.output_model.model_json_schema() if prompt.output_model else None
@@ -174,7 +207,7 @@ class LLMGateway:
             predict = max(256, prompt.max_output_chars // 3)
             est = sum(len(m["content"]) for m in messages) // 3 + predict + 512
             ctx = min(max(-(-est // 2048) * 2048, 4096), s.local_llm_max_ctx)
-            body = {"model": s.local_llm_model, "messages": messages, "stream": False,
+            body = {"model": s.local_llm_model, "messages": messages, "stream": True,
                     "think": False, "keep_alive": s.local_llm_keep_alive,
                     "options": {"temperature": 0, "seed": s.seed,
                                 "num_ctx": ctx, "num_predict": predict}}
@@ -184,6 +217,8 @@ class LLMGateway:
         try:
             timeout = s.local_llm_timeout_s if provider == "local" else s.llm_timeout_s
             with self._slots[provider], urllib.request.urlopen(req, timeout=timeout) as resp:
+                if provider == "local":
+                    return self._read_stream(resp, prompt.output_model is not None)
                 raw = resp.read(MAX_BODY + 1)
         except urllib.error.HTTPError as e:
             raise _Fail(f"HTTP {e.code}", e.code >= 500 or e.code == 429) from None
@@ -194,10 +229,7 @@ class LLMGateway:
             raise _Fail("response exceeded 64 KB", True)
         try:
             data = json.loads(raw.decode("utf-8"))
-            if provider == "openai":
-                content = data["choices"][0]["message"]["content"]
-            else:
-                content = data["message"]["content"]
+            content = data["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError):
             raise _Fail("unexpected response envelope", True) from None
         if not isinstance(content, str):

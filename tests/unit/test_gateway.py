@@ -24,10 +24,19 @@ class FakeResp(io.BytesIO):
         return False
 
 
-def envelope(content, provider="openai"):
-    body = ({"choices": [{"message": {"content": content}}]} if provider == "openai"
-            else {"message": {"content": content}})
-    return FakeResp(json.dumps(body).encode())
+def envelope(content):
+    return FakeResp(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+
+def ndjson(*chunks, done=True, reason="stop"):
+    lines = [{"message": {"content": c}, "done": False} for c in chunks]
+    if done:
+        lines.append({"message": {"content": ""}, "done": True, "done_reason": reason})
+    return "".join(json.dumps(x) + "\n" for x in lines).encode()
+
+
+def stream_envelope(content):
+    return FakeResp(ndjson(content))
 
 
 def http(code):
@@ -131,18 +140,18 @@ LOADED = FakeResp(b"{}")  # Ollama /api/generate model-load reply
 
 
 def test_ollama_body(net):
-    net["queue"] = [LOADED, envelope('{"a": 1}', "local")]
+    net["queue"] = [LOADED, stream_envelope('{"a": 1}')]
     make("local").complete(prompt(), FB)
     req = net["reqs"][1]
     body = json.loads(req.data)
     assert req.full_url.endswith("/api/chat")
-    assert body["think"] is False and body["stream"] is False
+    assert body["think"] is False and body["stream"] is True
     assert body["format"] == Out.model_json_schema()
     assert body["options"]["temperature"] == 0
 
 
 def test_free_text_sends_no_format(net):
-    net["queue"] = [envelope("hello"), LOADED, envelope("hello", "local")]
+    net["queue"] = [envelope("hello"), LOADED, stream_envelope("hello")]
     r = make().complete(prompt(model=None), lambda: "fb")
     assert r.output == "hello"
     make("local").complete(prompt(model=None), lambda: "fb")
@@ -241,7 +250,7 @@ def test_local_loads_model_once_with_long_timeout_then_keeps_it_alive(monkeypatc
 
     def fake(req, timeout=None):
         calls.append((req.full_url.rsplit("/", 2)[-1], timeout, json.loads(req.data)))
-        return LOADED if req.full_url.endswith("/api/generate") else envelope('{"a": 1}', "local")
+        return LOADED if req.full_url.endswith("/api/generate") else stream_envelope('{"a": 1}')
 
     monkeypatch.setattr(gw.urllib.request, "urlopen", fake)
     g = make("local", local_llm_timeout_s=120.0, local_llm_load_timeout_s=600.0,
@@ -268,7 +277,7 @@ def test_local_map_respects_local_concurrency(monkeypatch):
         time.sleep(0.02)
         with lock:
             active[0] -= 1
-        return envelope('{"a": 1}', "local")
+        return stream_envelope('{"a": 1}')
 
     monkeypatch.setattr(gw.urllib.request, "urlopen", fake)
     g = make("local", local_llm_concurrency=1, llm_concurrency=4)
@@ -277,7 +286,7 @@ def test_local_map_respects_local_concurrency(monkeypatch):
 
 
 def test_local_timeout_forces_model_reload(net):
-    net["queue"] = [LOADED, TimeoutError(), LOADED, envelope('{"a": 5}', "local")]
+    net["queue"] = [LOADED, TimeoutError(), LOADED, stream_envelope('{"a": 5}')]
     out = make("local").complete(prompt(), FB)
     assert [r.full_url.rsplit("/", 1)[1] for r in net["reqs"]] == ["generate", "chat", "generate", "chat"]
     assert out.output.a == 5
@@ -288,7 +297,7 @@ def _local_options(monkeypatch, p, **kw):
 
     def fake(req, timeout=None):
         bodies.append(json.loads(req.data))
-        return LOADED if req.full_url.endswith("/api/generate") else envelope('{"a": 1}', "local")
+        return LOADED if req.full_url.endswith("/api/generate") else stream_envelope('{"a": 1}')
 
     monkeypatch.setattr(gw.urllib.request, "urlopen", fake)
     make("local", **kw).complete(p, FB)
@@ -305,3 +314,55 @@ def test_local_sizes_context_from_prompt_and_caps_output(monkeypatch):
     assert opts["num_ctx"] >= est and opts["num_ctx"] % 2048 == 0 and opts["num_ctx"] > 4096
     opts, _ = _local_options(monkeypatch, prompt(data={"x": "v" * 30000}), local_llm_max_ctx=5000)
     assert opts["num_ctx"] == 5000  # est (6144) is capped
+
+
+def test_local_streams_and_joins_chunks(net):
+    net["queue"] = [LOADED, FakeResp(ndjson('{"a"', ": 7", "}"))]
+    out = make("local").complete(prompt(), FB)
+    assert out.output.a == 7
+    assert json.loads(net["reqs"][-1].data)["stream"] is True
+
+
+def _fails(net, mk):
+    # every failed stream resets _loaded, so each of the 3 attempts reloads first
+    net["queue"] = [LOADED, mk(), LOADED, mk(), LOADED, mk()]
+    out = make("local").complete(prompt(), FB)
+    assert out.source == "fallback"
+    return out
+
+
+def test_local_stream_error_line_falls_back_and_reloads(net):
+    err = (json.dumps({"error": "model runner crashed"}).encode() + b"\n")
+    out = _fails(net, lambda: FakeResp(err))
+    assert "model runner crashed" in out.error
+
+
+def test_local_stream_without_done_falls_back(net):
+    assert "before done" in _fails(net, lambda: FakeResp(ndjson('{"a": 1}', done=False))).error
+
+
+def test_local_stream_truncated_structured_falls_back(net):
+    assert "truncated" in _fails(net, lambda: FakeResp(ndjson('{"a": 1}', reason="length"))).error
+
+
+def test_local_stream_malformed_line_falls_back(net):
+    assert "bad stream line" in _fails(net, lambda: FakeResp(b"not json\n")).error
+
+
+def test_local_stream_oversize_line_not_read_past_limit(net):
+    sizes = []
+
+    class Big(FakeResp):
+        def readline(self, size=-1):
+            sizes.append(size)
+            return b"x" * size
+
+    assert "64 KB" in _fails(net, Big).error
+    assert sizes == [gw.MAX_BODY + 1]  # bounded read, not retried
+
+
+def test_local_error_resets_loaded(net):
+    net["queue"] = [LOADED, FakeResp(b"not json\n"), LOADED, stream_envelope('{"a": 2}')]
+    out = make("local").complete(prompt(), FB)
+    assert out.output.a == 2
+    assert [r.full_url.rsplit("/", 1)[1] for r in net["reqs"]] == ["generate", "chat", "generate", "chat"]
