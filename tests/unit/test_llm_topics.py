@@ -52,7 +52,8 @@ def test_propagate_labels_rest_and_keeps_llm_labels():
     out = T.propagate(X, idx, lab)
     assert out[2] == 1 and out[41] == 2 and out[5] == 0 and out[30] == 1 and out[50] == 2
     one = T.propagate(X, idx, np.array([0, 0, -1, -1, -1, -1, -1]))
-    assert one[[0, 1]].tolist() == [0, 0] and (one[2:] == -1).all()
+    assert (one == 0).all()
+    assert (T.propagate(X, idx, np.full(7, -1)) == -1).all()
 
 
 def test_taxonomy_schema_bounds():
@@ -64,4 +65,4 @@ def test_taxonomy_schema_bounds():
     with pytest.raises(ValidationError):
         T.Taxonomy(topics=[t, {"name": "b", "description": "x" * 300}])
     assert T.Taxonomy.model_json_schema()["properties"]["topics"]["maxItems"] == 40
-    assert "4 to 40" in T.TAXONOMY_SYSTEM
+    assert "4 to 20" in T.TAXONOMY_SYSTEM

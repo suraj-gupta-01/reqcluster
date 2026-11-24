@@ -244,3 +244,32 @@ def test_relabel_hook_replaces_labels_and_names():
     assert ((r.probabilities >= 0) & (r.probabilities <= 1)).all()
     same = pipeline.run(X, t, P(), seed=0, relabel=lambda labels, x10: None)
     assert (same.labels == base.labels).all()
+
+
+# Known bug, fix not adopted: keeping min_samples copies fragments duplicate-heavy sets (audit_check.py:
+# uav_fms_stress_600 ARI .92 -> .33), so it needs a different design.
+@pytest.mark.xfail(strict=True, reason="dedup drops topics with fewer than mcs distinct texts")
+def test_heavily_duplicated_small_topic_forms_own_cluster():
+    rng = np.random.default_rng(0)
+    d = 384
+    ca, cb = np.zeros(d), np.zeros(d)
+    ca[:d // 2], cb[d // 2:] = rng.normal(size=d // 2), rng.normal(size=d // 2)
+    A = np.repeat(ca + 0.1 * rng.normal(size=(4, d)) * (np.arange(d) < d // 2), 15, axis=0)
+    B = cb + 0.1 * rng.normal(size=(40, d)) * (np.arange(d) >= d // 2)
+    X = np.vstack([A, B])
+    X = (X / np.linalg.norm(X, axis=1, keepdims=True)).astype(np.float32)
+    lab = np.asarray(pipeline.run(X, [f"t{i}" for i in range(len(X))], P(), seed=0).labels)
+    assert lab[:60].min() >= 0 and len(set(lab[:60])) == 1  # 4 distinct texts x 15 copies
+    assert not set(lab[:60]) & set(lab[60:])
+
+
+def test_rescue_radius_ignores_one_stray_member():
+    from reqcluster.ml.cluster import rescue
+
+    def v(a):
+        return [np.cos(a), np.sin(a)]
+
+    members = [v(0.1 * (i / 15 - 1)) for i in range(31)] + [v(1.0)]  # tight cluster + 1 outlier
+    X = np.array(members + [v(0.9), v(0.03)])
+    lab = np.array([0] * 32 + [-1, -1])
+    assert rescue(X, lab).tolist()[32:] == [-1, 0]  # far row stays noise, near row joins

@@ -28,7 +28,8 @@ def strip_boilerplate(texts: Sequence[str]) -> list[str]:
     for parts in split:
         for k in {key(p) for p in parts}:
             rows[k] = rows.get(k, 0) + 1
-    limit = max(5, math.ceil(0.05 * len(texts)))
+    # templated text spans many topics; within-topic repeats rarely reach 20% of rows
+    limit = max(5, math.ceil(0.2 * len(texts)))
     out = []
     for t, parts in zip(texts, split, strict=True):
         kept = [p for p in parts if rows[key(p)] < limit]

@@ -56,10 +56,9 @@ def compute_ctfidf(
     doc_lengths[doc_lengths == 0] = 1
     tf_normalized = tf / doc_lengths
 
-    # IDF: log(1 + N / df)
-    n_clusters = len(cluster_docs)
-    df = (tf > 0).sum(axis=0)
-    idf = np.log(1 + n_clusters / (df + 1))
+    # BERTopic idf: log(1 + A / f_t); A = avg words per cluster, f_t = term total frequency.
+    # Unlike log(1 + N/df) this is lower for terms spread over every cluster.
+    idf = np.log(1 + doc_lengths.mean() / tf.sum(axis=0))
 
     ctfidf = tf_normalized * idf
 

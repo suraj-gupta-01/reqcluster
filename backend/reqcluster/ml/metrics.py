@@ -62,23 +62,35 @@ def compute(labels: np.ndarray, x10: np.ndarray | None, seed: int,
     if not has_ground_truth(gt, n) or mask.sum() < 2:
         return out
 
+    def score(cl: np.ndarray, tr: np.ndarray, denom: int) -> dict:
+        by_cluster: dict[int, Counter] = {}
+        for c, t in zip(cl.tolist(), tr.tolist(), strict=True):
+            by_cluster.setdefault(c, Counter())[t] += 1
+        return {
+            "ari": float(adjusted_rand_score(tr, cl)),
+            "nmi": float(normalized_mutual_info_score(tr, cl)),
+            "v_measure": float(homogeneity_completeness_v_measure(tr, cl)[2]),
+            "purity": sum(c.most_common(1)[0][1] for c in by_cluster.values()) / denom,
+        }
+
     cl, tr = labels[mask], np.asarray(gt)[mask]
-    hom, comp, v = homogeneity_completeness_v_measure(tr, cl)
-    by_cluster: dict[int, Counter] = {}
-    for c, t in zip(cl.tolist(), tr.tolist(), strict=True):
-        by_cluster.setdefault(c, Counter())[t] += 1
-    purity = sum(c.most_common(1)[0][1] for c in by_cluster.values()) / len(cl)
+    hom, comp, _ = homogeneity_completeness_v_measure(tr, cl)
     matched = _hungarian_matched(cl, tr)
+    # Headline scores use every row: noise is its own predicted label (never matched
+    # to a group), so pushing hard rows to noise cannot raise them. "_clustered" = old.
+    full = score(labels, np.asarray(gt), n)
+    # purity: noise-label bucket must not count as a correct cluster
+    full["purity"] = score(cl, tr, n)["purity"]
+    clustered = score(cl, tr, len(cl))
     out.update({
         "has_ground_truth": True,
         "n_true_groups": len(set(tr.tolist())),
-        "ari": float(adjusted_rand_score(tr, cl)),
-        "nmi": float(normalized_mutual_info_score(tr, cl)),
+        **full,
+        **{f"{k}_clustered": v for k, v in clustered.items()},
         "homogeneity": float(hom),
         "completeness": float(comp),
-        "v_measure": float(v),
-        "purity": purity,
-        "hungarian_accuracy": matched / len(cl),
+        "hungarian_accuracy": matched / n,
+        "hungarian_accuracy_clustered": matched / len(cl),
         "accuracy_noise_inclusive": matched / n,  # noise counts as wrong
         "confusion": _confusion(cl, tr),
     })

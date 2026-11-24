@@ -54,7 +54,7 @@ def _agreement(co: np.ndarray, labels: np.ndarray) -> np.ndarray:
 
 def rescue(X: np.ndarray, labels: np.ndarray) -> np.ndarray:
     """Noise rows join their nearest cluster (cosine to centroid) only if they are at least as
-    close as that cluster's farthest member, i.e. inside its observed radius."""
+    close as that cluster's 10th-percentile member (one stray member must not widen the radius)."""
     labels = labels.copy()
     noise = np.flatnonzero(labels == -1)
     ids, _ = L.centroids(X, labels)
@@ -64,7 +64,7 @@ def rescue(X: np.ndarray, labels: np.ndarray) -> np.ndarray:
     g = L.groups(labels)
     C = np.stack([Xu[g[c]].mean(axis=0) for c in ids])
     C /= np.maximum(np.linalg.norm(C, axis=1, keepdims=True), 1e-12)
-    radius = np.array([(Xu[g[c]] @ C[i]).min() for i, c in enumerate(ids)])
+    radius = np.array([np.quantile(Xu[g[c]] @ C[i], 0.1) for i, c in enumerate(ids)])
     S = Xu[noise] @ C.T
     best = S.argmax(axis=1)
     ok = S[np.arange(len(noise)), best] >= radius[best]

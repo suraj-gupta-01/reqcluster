@@ -42,7 +42,8 @@ def test_noise_counts_as_wrong_in_inclusive_accuracy():
     gt = ["A", "A", "A", "B", "B", "B", "A", "B"]
     x = np.zeros((8, 2), dtype=np.float32)
     m = compute(labels, x, 0, gt)
-    assert m["hungarian_accuracy"] == 1.0  # non-noise points all matched
+    assert m["hungarian_accuracy"] == 5 / 8  # noise counts as wrong
+    assert m["hungarian_accuracy_clustered"] == 1.0  # non-noise points all matched
     assert m["accuracy_noise_inclusive"] == 5 / 8
 
 
@@ -50,3 +51,17 @@ def test_single_cluster_hungarian_matches_largest_reference_group():
     m = compute(np.array([0, 0, 0, 0]), None, 0, ["A", "A", "B", "B"])
     assert m["hungarian_accuracy"] == 0.5
     assert m["accuracy_noise_inclusive"] == 0.5
+
+
+def test_noise_cannot_beat_wrong_assignments():
+    gt = ["A"] * 10 + ["B"] * 10 + ["C"] * 10
+    right = np.array([0] * 10 + [1] * 10 + [2] * 10)
+    wrong = right.copy()
+    wrong[[0, 10, 20]] = [1, 2, 0]  # 90% right
+    noisy = right.copy()
+    noisy[[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19]] = -1  # 40% noise
+    noisy[21:] = -1  # leaves 1 per class clustered
+    a, b = compute(wrong, None, 0, gt), compute(noisy, None, 0, gt)
+    for k in ("ari", "nmi", "v_measure", "purity", "hungarian_accuracy"):
+        assert a[k] > b[k], k
+    assert b["ari_clustered"] == 1.0  # old clustered-only view kept

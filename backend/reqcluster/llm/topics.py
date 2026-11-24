@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from .prompts import Prompt
 
 TAXONOMY_SYSTEM = (
-    "You receive numbered system requirements. Identify 4 to 40 non-overlapping subsystems or "
+    "You receive numbered system requirements. Identify 4 to 20 non-overlapping subsystems or "
     "functional areas that partition these requirements, so that every requirement fits exactly "
     'one. Reply with JSON only: {"topics":[{"name": "...", "description": "one sentence"}]} '
     "Keep each description to one short sentence.")
@@ -39,7 +39,7 @@ def discover(gateway, texts, provider=None, sample=200, seed=0) -> list[Topic] |
     idx = list(range(len(texts)))
     if len(idx) > sample:
         idx = sorted(random.Random(seed).sample(idx, sample))
-    prompt = Prompt("topics_taxonomy", "2", TAXONOMY_SYSTEM,
+    prompt = Prompt("topics_taxonomy", "3", TAXONOMY_SYSTEM,
                     {"requirements": [f"{j + 1}. {texts[i]}" for j, i in enumerate(idx)]},
                     output_model=Taxonomy)
     res = gateway.complete(prompt, lambda: Taxonomy.model_construct(topics=[]), provider)
@@ -93,8 +93,10 @@ def propagate(X, idx, lab_idx) -> np.ndarray:
     from sklearn.linear_model import LogisticRegression
     idx, lab_idx = np.asarray(idx), np.asarray(lab_idx)
     ok = lab_idx >= 0
-    if len(set(lab_idx[ok].tolist())) < 2:
-        out = np.full(len(X), -1, dtype=np.int64)
+    labels = set(lab_idx[ok].tolist())
+    if len(labels) < 2:
+        # a single topic used by the LLM: every row belongs to it; none: nothing to assign
+        out = np.full(len(X), labels.pop() if labels else -1, dtype=np.int64)
     else:
         clf = LogisticRegression(C=10, max_iter=2000).fit(X[idx][ok], lab_idx[ok])
         out = clf.predict(X).astype(np.int64)

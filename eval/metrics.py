@@ -15,8 +15,10 @@ _PCT = {
     "hungarian_accuracy": "hungarian_accuracy_pct",
     "noise_rate": "noise_pct",
     "coverage": "coverage_pct",
+    "purity_clustered": "accuracy_clustered_pct",
+    "hungarian_accuracy_clustered": "hungarian_accuracy_clustered_pct",
 }
-_PLAIN = ("ari", "nmi", "v_measure", "homogeneity", "completeness", "n_true_groups", "silhouette")
+_PLAIN = ("ari", "nmi", "v_measure", "ari_clustered", "nmi_clustered", "v_measure_clustered", "homogeneity", "completeness", "n_true_groups", "silhouette")
 
 
 def extract_clustering_metrics(raw: dict[str, Any]) -> dict[str, Any]:
