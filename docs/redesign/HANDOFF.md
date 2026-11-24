@@ -1,4 +1,4 @@
-# Handoff (2026-11-24, late night)
+# Handoff (2026-11-25)
 
 Read this first when resuming. Branch `overhaul`. Everything up to `b508e02` is pushed to `origin/overhaul`; every later commit is **local only**. Push only when the user says so.
 
@@ -65,10 +65,12 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
 
 ## In progress / next, in order
 0. **Done since the first version of this file:** S2 `b6c2d1a` (uuid run files), S4 `142e055` (provenance), S3 `3bc80a6` (edits guarded in the transaction). Tests at `3bc80a6`: unit+api 434 + 1 strict xfail, acceptance+hardening 176, ruff, frontend lint and build all pass. Items 1-3 below are DONE.
-   **NEW, top priority: the pipeline is chaotic under float noise.**
-   - On `sample`, embeddings from the app's `embeddings.embed` and from a direct `SbertEmbedder.encode` differ by at most 1e-7 (batching noise), yet `pipeline.run(seed=0)` gives ARI .295 (k 7) vs .526 (k 11). The same data on another machine or batch size gives a different clustering.
-   - Smoke test end to end through the API (`scratchpad/smoke/smoke.py`, MiniLM on CPU, seed 0): aerospace .516, sample .295, stress_600 .915 (the strip now really applies), adversarial .401 (562/600 rows; ingest warns about dropped rows).
-   - Experiment `docs/redesign/findings/exp/stability.py` (written by a builder; check whether it finished: `var/cache/gate/stability.jsonl`) tests 10 noise trials per set for: current / round embeddings to 4 decimals / 10 consensus runs / both. Adopt the variant that maximises pairwise agreement without lowering mean ARI by more than .01, with a test that two runs on 1e-7-perturbed embeddings give identical labels.
+   **DONE 2026-11-25, `4dc7ddb`: float-noise instability.** Read `docs/redesign/findings/consensus_stability.md`.
+   - Root cause: UMAP is chaotic (1e-7 input noise gives an unrelated seeded layout), and 5 consensus runs left the result in one of two modes. Rounding embeddings does not help (`exp/stability.py`).
+   - Fix: 20 consensus runs; the extra runs compute the 10-D layout only, at 100 epochs, on one shared kNN graph (bit-identical to UMAP's own). Over 9 sets x 20 draws: mean ARI .469 -> .473, p10 .439 -> .458, agreement .792 -> .846.
+   - Latency: multidomain 13.6 -> 10.5 s, adversarial 6.6 -> 5.1 s, promise cluster step 11.0 -> 12.3 s.
+   - API smoke (seed 0): aerospace .514, sample .463 (was .295), stress_600 .915, adversarial .416. Tests: unit+api 438 + 1 xfail, acceptance+hardening 176, ruff clean.
+   - Bit-identical runs across machines are impossible with UMAP. The fix narrows the spread; it does not remove it.
 1. **S2, run files** (a builder was running when the chat ended):
    - A new module `backend/reqcluster/runfiles.py` stores each run under a uuid file name in `runs.artifact` (write before commit, `os.replace`).
    - `sessions.delete` unlinks only the names it read in the same transaction.
@@ -98,8 +100,8 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
    - **Adopt only if,** over all 10 sets, mean ARI rises by at least .02 and no set drops more than .03. Then ship it as the `clusterer="llm"` implementation: `pipeline.run(..., prior=...)` replaces `relabel`.
 7. **Known open bugs:**
    - Heavily duplicated topics with fewer than `mcs` distinct texts merge into another cluster. There is a strict xfail test in `tests/unit/test_pipeline.py`. The "keep min_samples copies" fix dropped stress_600 from .92 to .33, so it needs a different design.
-   - The PDF has no CJK glyphs (DejaVu has none): look for Noto CJK on the system.
-   - The architecture limit is one process per database (job sweep). Document it.
+   - The PDF has no CJK glyphs (DejaVu has none). Noto CJK cannot fix it: ReportLab rejects CFF fonts ("postscript outlines are not supported"). A fix needs a TrueType-outline CJK font (Windows `msyh.ttc`/`simsun.ttc`, Linux `wqy-zenhei`) plus per-run font fallback.
+   - The architecture limit is one process per database (job sweep). Documented in README (`d40b120`).
 8. **Backlog:**
    - a browser click-through of LLM topics and the new UI states;
    - the PDF 25-per-cluster cap (by design: "... and N more");
