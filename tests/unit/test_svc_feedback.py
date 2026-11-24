@@ -120,12 +120,12 @@ def test_review_requires_idle_and_pending(monkeypatch):
     sid = clustered()
     rid, src, dst = two_clusters(sid)
     fid = feedback.submit(sid, rid, dst).feedback_id
-    runner = feedback.get_runner()
-    real = runner.latest
-    monkeypatch.setattr(runner, "latest", lambda *a, **k: type("J", (), {"status": "running", "kind": "recluster"})())
+    with session_scope() as s:
+        s.add(JobRow(id="jv", session_id=sid, kind="recluster", status="running", params={}))
     with pytest.raises(errors.Conflict):
         feedback.review(sid, fid, False)
-    monkeypatch.setattr(runner, "latest", real)
+    with session_scope() as s:
+        s.get(JobRow, "jv").status = "done"
     feedback.review(sid, fid, False)
     with pytest.raises(errors.Conflict):
         feedback.review(sid, fid, True)
@@ -239,3 +239,43 @@ def test_cluster_id_zero_not_reissued_when_recluster_is_all_noise(monkeypatch):
     feedback.recluster(sid)
     with session_scope() as db:
         assert db.scalar(select(RunRow.max_cluster_id).order_by(RunRow.revision.desc())) == 0
+
+
+def _race(monkeypatch, sid, interleave):
+    real = feedback._current_run
+
+    def racing(s, sid_):
+        run = real(s, sid_)
+        interleave()
+        return run
+
+    monkeypatch.setattr(feedback, "_current_run", racing)
+
+
+def _state(sid, rid):
+    with session_scope() as s:
+        run = sessions._current_run(s, sid)
+        return run.edit_seq, labels(sid)[rid]
+
+
+def test_submit_conflicts_with_job_queued_after_check(monkeypatch):
+    sid = clustered()
+    rid, _, dst = two_clusters(sid)
+    before = _state(sid, rid)
+
+    def queue_job():
+        with session_scope() as s:
+            s.add(JobRow(id="jr", session_id=sid, kind="cluster", status="queued", params={}))
+
+    _race(monkeypatch, sid, queue_job)
+    with pytest.raises(errors.Conflict):
+        feedback.submit(sid, rid, dst)
+    assert _state(sid, rid) == before
+
+
+def test_submit_stale_when_run_replaced_after_check(monkeypatch):
+    sid = clustered()
+    rid, _, dst = two_clusters(sid)
+    _race(monkeypatch, sid, lambda: clustering.start(sid, ClusteringParams()))
+    with pytest.raises(errors.Stale):
+        feedback.submit(sid, rid, dst)

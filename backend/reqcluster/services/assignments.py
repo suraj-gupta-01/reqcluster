@@ -4,9 +4,17 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
-from reqcluster.errors import Stale
+from reqcluster.errors import Conflict, Stale
 from reqcluster.ml import keywords
-from reqcluster.models import AssignmentRow, AuditRow, ClusterRow, RequirementRow, RunRow
+from reqcluster.models import (
+    AssignmentRow,
+    AuditRow,
+    ClusterRow,
+    JobRow,
+    RequirementRow,
+    RunRow,
+    SessionRow,
+)
 
 
 def keep_labels(infos, old: dict[int, str]):
@@ -14,6 +22,22 @@ def keep_labels(infos, old: dict[int, str]):
     for c in infos:
         c.label = old.get(c.cluster_id, c.label)
     return infos
+
+
+def claim_session(s: Session, run: RunRow) -> None:
+    """First statement of every edit: lock the session, prove `run` is still current and no
+    cluster job is active, inside the edit's own transaction (a pre-check outside it races)."""
+    sid = run.session_id
+    s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+    res = s.execute(update(SessionRow).where(SessionRow.id == sid, SessionRow.current_run_id == run.id)
+                    .values(current_run_id=run.id))  # no-op write: takes SQLite's write lock
+    if res.rowcount == 0:
+        raise Stale("session was re-clustered; refresh and retry")
+    kind = s.scalar(select(JobRow.kind).where(
+        JobRow.session_id == sid, JobRow.kind.in_(("cluster", "recluster")),
+        JobRow.status.in_(("queued", "running"))).limit(1))
+    if kind is not None:
+        raise Conflict(f"a {kind} job is active for session {sid}")
 
 
 def reassign(s: Session, run: RunRow, moves: dict[int, int], *, action: str, actor: str = "",
@@ -24,6 +48,7 @@ def reassign(s: Session, run: RunRow, moves: dict[int, int], *, action: str, act
     relative to all clusters, so every cluster row of the run is recomputed, then edit_seq is
     bumped (pending suggestions generated before this edit become stale) and an audit row written.
     """
+    claim_session(s, run)
     # Claim the edit first: a conditional bump makes two concurrent edits of the same revision
     # (two accepts, accept + feedback move) fail cleanly instead of both applying.
     claimed = s.execute(update(RunRow).where(RunRow.id == run.id, RunRow.edit_seq == run.edit_seq)

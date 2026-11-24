@@ -25,7 +25,7 @@ from reqcluster.models import (
     RequirementRow,
     SessionRow,
 )
-from reqcluster.services.assignments import keep_labels, reassign
+from reqcluster.services.assignments import claim_session, keep_labels, reassign
 from reqcluster.services.clustering import (
     ClusteringSummary,
     next_cluster_id,
@@ -116,12 +116,6 @@ def _active(s, run_id: int) -> list[ConstraintRow]:
     return [r for r in rows if (r.kind == "must") == (cid[r.a_id] == cid[r.b_id] != -1)]
 
 
-def _check_idle(sid: int) -> None:
-    job = get_runner().latest(sid, ("cluster", "recluster"))
-    if job is not None and job.status in ("queued", "running"):
-        raise Conflict(f"a {job.kind} job is active for session {sid}")
-
-
 def submit(sid: int, requirement_id: int, new_cluster_id: int | None, comments: str = "",
            applied_by: str = "") -> SubmitOut:
     new = -1 if new_cluster_id is None else int(new_cluster_id)
@@ -131,7 +125,6 @@ def submit(sid: int, requirement_id: int, new_cluster_id: int | None, comments: 
         req = s.get(RequirementRow, requirement_id)
         if req is None or req.session_id != sid:
             raise NotFound(f"requirement {requirement_id} not found")
-    _check_idle(sid)
     with session_scope() as s:
         run = _current_run(s, sid)
         if new != -1 and s.get(ClusterRow, (run.id, new)) is None:
@@ -175,9 +168,9 @@ def _out(s, fb: FeedbackRow, req_id: str, text: str) -> FeedbackOut:
 
 
 def review(sid: int, feedback_id: int, approve: bool) -> FeedbackOut:
-    _check_idle(sid)
     with session_scope() as s:
         run = _current_run(s, sid)
+        claim_session(s, run)
         fb = s.get(FeedbackRow, feedback_id)
         if fb is None or fb.run_id != run.id:
             raise NotFound(f"feedback {feedback_id} not found")
