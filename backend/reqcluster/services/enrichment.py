@@ -16,7 +16,7 @@ from reqcluster.llm.enrich import (
     PROMPT_VERSION, Expansion, build_quality_report, evaluate_expansion_quality, expand_all,
     extract_domain_vocabulary_details,
 )
-from reqcluster.llm.gateway import get_gateway
+from reqcluster.llm.gateway import effective_provider, get_gateway
 from reqcluster.models import EnrichmentRow, RequirementRow
 from reqcluster.services.sessions import _row
 from reqcluster.texts import build_texts
@@ -74,7 +74,7 @@ def start(sid: int, provider: ProviderName | None) -> Job:
 
 
 def _run(ctx: JobContext, sid: int, provider: ProviderName | None) -> EnrichmentSummary:
-    provider = provider or get_settings().llm_provider
+    provider = provider or effective_provider(get_settings())
     with session_scope() as s:
         reqs = [(r.id, r.text) for r in s.scalars(
             select(RequirementRow).where(RequirementRow.session_id == sid)

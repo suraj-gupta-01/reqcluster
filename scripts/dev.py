@@ -57,13 +57,15 @@ def _ollama(procs: list[subprocess.Popen]) -> None:
     except Exception as e:  # bad .env value: the backend will report it on start
         print(f"(skipping Ollama check: {e})")
         return
-    if s.llm_provider != "local":
+    if s.llm_provider not in ("local", "auto"):
         return
     tags = s.local_llm_url.rstrip("/") + "/api/tags"
     if _up(tags):
         return
     exe = shutil.which("ollama")
     if not exe:
+        if s.llm_provider == "auto":
+            return
         print("LLM provider is 'local' but Ollama is not installed; LLM features fall back to "
               "template text. Install from https://ollama.com or set REQCLUSTER_LLM_PROVIDER=mock.")
         return

@@ -11,7 +11,7 @@ from reqcluster.db import session_scope
 from reqcluster.domain import DbId, Job, ProviderName
 from reqcluster.errors import Conflict, NotFound
 from reqcluster.jobs import JobContext, get_runner
-from reqcluster.llm.gateway import get_gateway
+from reqcluster.llm.gateway import effective_provider, get_gateway
 from reqcluster.llm.narrate import cluster_narratives, explain_edge
 from reqcluster.ml import refine
 from reqcluster.ml.dependency.tree import build
@@ -142,7 +142,7 @@ def explain(sid: int, req: ExplainRequest) -> ExplanationOut:
             raise NotFound(f"no dependency edge {req.source} -> {req.target}")
         if not req.force:
             hit = s.get(DependencyExplanationRow, (run_id, req.source, req.target))
-            if hit is not None and hit.provider == (req.provider or get_settings().llm_provider):
+            if hit is not None and hit.provider == (req.provider or effective_provider(get_settings())):
                 return ExplanationOut(source=req.source, target=req.target,
                                       explanation=hit.explanation["text"],
                                       provider=hit.provider, cached=True)

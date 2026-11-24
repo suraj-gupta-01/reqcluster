@@ -12,7 +12,7 @@ _REPO = Path(__file__).resolve().parents[2]
 
 Backend = Literal["torch", "mock"]
 Device = Literal["auto", "cpu", "cuda"]
-Provider = Literal["mock", "openai", "local"]
+Provider = Literal["auto", "mock", "openai", "local"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +138,7 @@ def load_settings(
         embedding_device=lit("REQCLUSTER_EMBEDDING_DEVICE", "auto", Device),
         max_upload_mb=get("REQCLUSTER_MAX_UPLOAD_MB", 25, int),
         max_rows=get("REQCLUSTER_MAX_ROWS", 50000, int),
-        llm_provider=lit("REQCLUSTER_LLM_PROVIDER", "mock", Provider),
+        llm_provider=lit("REQCLUSTER_LLM_PROVIDER", "auto", Provider),
         llm_base_url=get("REQCLUSTER_LLM_BASE_URL", ""),
         llm_api_key=get("REQCLUSTER_LLM_API_KEY", ""),
         llm_model=get("REQCLUSTER_LLM_MODEL", ""),

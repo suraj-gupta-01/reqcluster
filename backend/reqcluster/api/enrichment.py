@@ -1,10 +1,18 @@
 from fastapi import APIRouter
 
 from reqcluster.api import PathId
+from reqcluster.config import get_settings
 from reqcluster.domain import Job
+from reqcluster.llm.gateway import effective_provider
 from reqcluster.services import enrichment
 
 router = APIRouter()
+
+
+@router.get("/llm")
+def llm_status() -> dict:
+    p = effective_provider(get_settings())
+    return {"llm_provider": p, "llm_available": p != "mock"}
 
 
 @router.post("/sessions/{sid}/enrich", status_code=202)

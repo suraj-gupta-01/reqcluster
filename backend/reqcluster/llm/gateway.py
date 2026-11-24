@@ -56,6 +56,35 @@ def _parse_model(text: str, model: type[BaseModel]) -> BaseModel:
         raise _Fail(f"response failed validation: {e.error_count()} errors", True) from None
 
 
+_probe_lock = threading.Lock()
+_probe: tuple[float, str, str] | None = None  # (checked_at, url+model, result)
+_PROBE_TTL_S = 30.0
+
+
+def _local_has_model(s: Settings) -> bool:
+    try:
+        with urllib.request.urlopen(s.local_llm_url.rstrip("/") + "/api/tags", timeout=1) as resp:
+            names = {m.get("name", "") for m in json.loads(resp.read()).get("models", [])}
+    except (OSError, ValueError, AttributeError):
+        return False
+    want = s.local_llm_model
+    return want in names or f"{want}:latest" in names or want.removesuffix(":latest") in names
+
+
+def effective_provider(s: Settings) -> Literal["mock", "openai", "local"]:
+    """Resolve "auto": local when Ollama is reachable and has the model, else mock (30 s cache)."""
+    global _probe
+    if s.llm_provider != "auto":
+        return s.llm_provider
+    key = f"{s.local_llm_url}|{s.local_llm_model}"
+    with _probe_lock:
+        if _probe and _probe[1] == key and time.monotonic() - _probe[0] < _PROBE_TTL_S:
+            return _probe[2]  # type: ignore[return-value]
+        res = "local" if _local_has_model(s) else "mock"
+        _probe = (time.monotonic(), key, res)
+        return res
+
+
 class LLMGateway:
     def __init__(self, settings: Settings):
         self.s = settings
@@ -72,6 +101,8 @@ class LLMGateway:
     def complete(self, prompt: Prompt, fallback: Callable[[], BaseModel | str],
                  provider: ProviderName | None = None) -> LLMResult:
         provider = provider or self.s.llm_provider
+        if provider == "auto":
+            provider = effective_provider(self.s)
         if provider == "mock":
             return LLMResult(fallback(), "fallback", "mock", None)
         if self._open(provider):
@@ -94,7 +125,8 @@ class LLMGateway:
             provider: ProviderName | None = None) -> list[LLMResult]:
         if not prompts:
             return []
-        workers = self.s.local_llm_concurrency if (provider or self.s.llm_provider) == "local" \
+        provider = provider or effective_provider(self.s)
+        workers = self.s.local_llm_concurrency if provider == "local" \
             else self.s.llm_concurrency
         with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
             return list(ex.map(

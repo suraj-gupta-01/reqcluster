@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 
-import { startEnrichment, getEnrichment, getEnrichmentSummary, getMetrics, startClustering } from '../api/endpoints.js'
+import { getLlmStatus, startEnrichment, getEnrichment, getEnrichmentSummary, getMetrics, startClustering } from '../api/endpoints.js'
 import { useApi } from '../hooks/useApi.js'
 import { useJob } from '../hooks/useJob.js'
 import { useSession } from '../state/SessionContext.jsx'
@@ -56,6 +56,7 @@ function Enrichment({ sessionId, reloadSession }) {
   const [clusterError, setClusterError] = useState(null)
   const [notice, setNotice] = useState(null)
 
+  const llmAvailable = useApi((o) => getLlmStatus(o), []).data?.llm_available ?? false
   const resultsQ = useApi((o) => getEnrichment(sessionId, o), [sessionId])
   // 409 until enrichment exists: show nothing
   const summaryQ = useApi((o) => getEnrichmentSummary(sessionId, o).catch(conflictAs(null)), [sessionId, resultsQ.data])
@@ -218,7 +219,9 @@ function Enrichment({ sessionId, reloadSession }) {
               <select value={clusterOptions.clusterer} onChange={e => updateClusterOption('clusterer', e.target.value)} className="input text-sm w-full mt-1">
                 <option value="hdbscan">HDBSCAN (default, most robust)</option>
                 <option value="ward">Ward + outliers (large mixed-domain sets)</option>
-                <option value="llm">LLM topics (needs an LLM; ~2 s per requirement)</option>
+                <option value="llm" disabled={!llmAvailable}>
+                  LLM topics (needs an LLM; ~2 s per requirement){llmAvailable ? '' : ' (no LLM detected)'}
+                </option>
               </select>
             </label>
             <div className="grid grid-cols-3 gap-3">

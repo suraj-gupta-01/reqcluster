@@ -21,11 +21,13 @@ def main() -> None:
     from reqcluster.config import get_settings
     from reqcluster.db import init_db
     from reqcluster.domain import ClusteringParams
+    from reqcluster.llm.gateway import effective_provider
     from reqcluster.ingest import parse
     from reqcluster.services import clustering, dependencies, enrichment, refinement, sessions
 
     s = get_settings()
-    print(f"provider={s.llm_provider} model={s.local_llm_model if s.llm_provider == 'local' else s.llm_model}")
+    prov = effective_provider(s)
+    print(f"provider={prov} model={s.local_llm_model if prov == 'local' else s.llm_model}")
     init_db()
     res = parse(Path(args.csv).read_bytes(), Path(args.csv).name)
     res.requirements = res.requirements[: max(args.n, 20)]

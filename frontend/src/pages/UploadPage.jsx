@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { Upload, FileText, CheckCircle, AlertCircle, Loader, ChevronRight, Settings, X, BookOpen, Sparkles, Wrench, Workflow, Brain, Network, Activity } from 'lucide-react'
-import { uploadSession, startClustering, listSessions } from '../api/endpoints.js'
+import { uploadSession, startClustering, listSessions, getLlmStatus } from '../api/endpoints.js'
 import { useApi } from '../hooks/useApi.js'
 import { useJob } from '../hooks/useJob.js'
 import { getErrorMessage, formatTimestamp } from '../utils/format.js'
@@ -41,6 +41,7 @@ export default function UploadPage({ onSessionCreated }) {
   }, [validateAndSetFile])
 
   const sessions = useApi((o) => listSessions(o), [])
+  const llmAvailable = useApi((o) => getLlmStatus(o), []).data?.llm_available ?? false
 
   const handleUpload = async () => {
     if (!file) return
@@ -203,7 +204,9 @@ export default function UploadPage({ onSessionCreated }) {
                       className="input text-sm w-full">
                       <option value="hdbscan">HDBSCAN (default, most robust)</option>
                       <option value="ward">Ward + outliers (large mixed-domain sets)</option>
-                      <option value="llm">LLM topics (needs an LLM; ~2 s per requirement)</option>
+                      <option value="llm" disabled={!llmAvailable}>
+                  LLM topics (needs an LLM; ~2 s per requirement){llmAvailable ? '' : ' (no LLM detected)'}
+                </option>
                     </select>
                     {params.clusterer === 'ward' && <p className="text-xs text-gray-600 mt-1">Min cluster size and min samples only drive outlier detection.</p>}
                   </div>

@@ -27,6 +27,7 @@ export async function getRequirements(sid, query, o) {
   return { items: data, total: Number(headers.get('X-Total-Count') ?? data.length) }
 }
 
+export const getLlmStatus = (o) => get('/llm', undefined, o)
 export const startEnrichment = (sid, body, o) => post(`${s(sid)}/enrich`, body ?? {}, o)
 export const getEnrichment = (sid, o) => get(`${s(sid)}/enrichment`, undefined, o)
 

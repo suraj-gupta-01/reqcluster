@@ -16,7 +16,7 @@ from reqcluster.domain import ClusteringParams, Job
 from reqcluster import errors
 from reqcluster.errors import Invalid, NotFound
 from reqcluster.llm import topics as topics_mod
-from reqcluster.llm.gateway import get_gateway
+from reqcluster.llm.gateway import effective_provider, get_gateway
 from reqcluster.jobs import JobContext, get_runner
 from reqcluster.ml import analysis, metrics, pipeline
 from reqcluster.models import (
@@ -48,8 +48,8 @@ class ClusteringSummary(BaseModel):
 
 def start(sid: int, params: ClusteringParams) -> Job:
     if params.clusterer == "llm":
-        if get_settings().llm_provider == "mock":
-            raise Invalid("LLM topics need an LLM provider: set REQCLUSTER_LLM_PROVIDER to local "
+        if effective_provider(get_settings()) == "mock":
+            raise Invalid("LLM topics need an LLM provider: start Ollama with the configured model, or set REQCLUSTER_LLM_PROVIDER to local "
                           "or openai")
         with session_scope() as s:
             n = s.scalar(select(func.count()).select_from(RequirementRow)
