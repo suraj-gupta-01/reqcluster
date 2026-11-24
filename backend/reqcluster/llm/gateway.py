@@ -179,7 +179,8 @@ class LLMGateway:
                 parts.append(piece)
                 if obj.get("done"):
                     if structured and obj.get("done_reason") == "length":
-                        raise _Fail("output truncated at num_predict", True)
+                        # deterministic request (temperature 0, fixed seed): a retry repeats the loop
+                        raise _Fail("output truncated at num_predict", False)
                     return "".join(parts)
             raise _Fail("stream ended before done", True)
         except _Fail:

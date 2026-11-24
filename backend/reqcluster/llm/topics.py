@@ -2,14 +2,15 @@
 import random
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .prompts import Prompt
 
 TAXONOMY_SYSTEM = (
-    "You receive numbered system requirements. Identify 4 to 20 non-overlapping subsystems or "
+    "You receive numbered system requirements. Identify 4 to 40 non-overlapping subsystems or "
     "functional areas that partition these requirements, so that every requirement fits exactly "
-    'one. Reply with JSON only: {"topics":[{"name": "...", "description": "one sentence"}]}')
+    'one. Reply with JSON only: {"topics":[{"name": "...", "description": "one sentence"}]} '
+    "Keep each description to one short sentence.")
 CLASSIFY_SYSTEM = (
     "You receive numbered topics and numbered requirements. Assign each requirement to exactly "
     'one topic. Reply with JSON only: {"assignments":[{"id": <requirement number>, '
@@ -17,12 +18,12 @@ CLASSIFY_SYSTEM = (
 
 
 class Topic(BaseModel):
-    name: str
-    description: str = ""
+    name: str = Field(max_length=80)
+    description: str = Field(default="", max_length=240)
 
 
 class Taxonomy(BaseModel):
-    topics: list[Topic]
+    topics: list[Topic] = Field(min_length=2, max_length=40)
 
 
 class Assignment(BaseModel):
@@ -38,10 +39,10 @@ def discover(gateway, texts, provider=None, sample=200, seed=0) -> list[Topic] |
     idx = list(range(len(texts)))
     if len(idx) > sample:
         idx = sorted(random.Random(seed).sample(idx, sample))
-    prompt = Prompt("topics_taxonomy", "1", TAXONOMY_SYSTEM,
+    prompt = Prompt("topics_taxonomy", "2", TAXONOMY_SYSTEM,
                     {"requirements": [f"{j + 1}. {texts[i]}" for j, i in enumerate(idx)]},
                     output_model=Taxonomy)
-    res = gateway.complete(prompt, lambda: Taxonomy(topics=[]), provider)
+    res = gateway.complete(prompt, lambda: Taxonomy.model_construct(topics=[]), provider)
     if res.source == "fallback":
         return None
     seen, topics = set(), []

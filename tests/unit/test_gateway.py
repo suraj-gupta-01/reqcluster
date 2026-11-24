@@ -366,3 +366,9 @@ def test_local_error_resets_loaded(net):
     out = make("local").complete(prompt(), FB)
     assert out.output.a == 2
     assert [r.full_url.rsplit("/", 1)[1] for r in net["reqs"]] == ["generate", "chat", "generate", "chat"]
+
+
+def test_truncated_stream_is_not_retried(net):
+    net["queue"] = [LOADED, FakeResp(ndjson('{"a": 1}', reason="length"))]
+    assert make("local").complete(prompt(), FB).source == "fallback"
+    assert len(net["reqs"]) == 2  # model load + one generation
