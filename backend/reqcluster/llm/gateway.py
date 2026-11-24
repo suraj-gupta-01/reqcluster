@@ -169,9 +169,15 @@ class LLMGateway:
         else:
             url = s.local_llm_url.rstrip("/") + "/api/chat"
             self._ensure_loaded()
+            # Ollama defaults to a 4096-token context and silently truncates longer prompts;
+            # size it from the prompt, and cap output so a runaway generation cannot hang.
+            predict = max(256, prompt.max_output_chars // 3)
+            est = sum(len(m["content"]) for m in messages) // 3 + predict + 512
+            ctx = min(max(-(-est // 2048) * 2048, 4096), s.local_llm_max_ctx)
             body = {"model": s.local_llm_model, "messages": messages, "stream": False,
                     "think": False, "keep_alive": s.local_llm_keep_alive,
-                    "options": {"temperature": 0, "seed": s.seed}}
+                    "options": {"temperature": 0, "seed": s.seed,
+                                "num_ctx": ctx, "num_predict": predict}}
             if schema:
                 body["format"] = schema
         req = urllib.request.Request(url, json.dumps(body).encode(), headers, method="POST")

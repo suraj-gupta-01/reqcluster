@@ -281,3 +281,27 @@ def test_local_timeout_forces_model_reload(net):
     out = make("local").complete(prompt(), FB)
     assert [r.full_url.rsplit("/", 1)[1] for r in net["reqs"]] == ["generate", "chat", "generate", "chat"]
     assert out.output.a == 5
+
+
+def _local_options(monkeypatch, p, **kw):
+    bodies = []
+
+    def fake(req, timeout=None):
+        bodies.append(json.loads(req.data))
+        return LOADED if req.full_url.endswith("/api/generate") else envelope('{"a": 1}', "local")
+
+    monkeypatch.setattr(gw.urllib.request, "urlopen", fake)
+    make("local", **kw).complete(p, FB)
+    return bodies[-1]["options"], bodies[-1]["messages"]
+
+
+def test_local_sizes_context_from_prompt_and_caps_output(monkeypatch):
+    opts, _ = _local_options(monkeypatch, prompt())
+    assert opts["num_ctx"] == 4096
+    assert opts["num_predict"] == max(256, Prompt("t", "v1", "s", {}).max_output_chars // 3)
+    big = prompt(data={"x": "w" * 30000})
+    opts, msgs = _local_options(monkeypatch, big, local_llm_max_ctx=32768)
+    est = sum(len(m["content"]) for m in msgs) // 3 + opts["num_predict"] + 512
+    assert opts["num_ctx"] >= est and opts["num_ctx"] % 2048 == 0 and opts["num_ctx"] > 4096
+    opts, _ = _local_options(monkeypatch, prompt(data={"x": "v" * 30000}), local_llm_max_ctx=5000)
+    assert opts["num_ctx"] == 5000  # est (6144) is capped

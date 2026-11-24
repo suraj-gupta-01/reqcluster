@@ -42,6 +42,7 @@ class Settings:
     local_llm_load_timeout_s: float
     local_llm_concurrency: int
     local_llm_keep_alive: str
+    local_llm_max_ctx: int
     llm_timeout_s: float
     llm_max_retries: int
     llm_concurrency: int
@@ -149,6 +150,7 @@ def load_settings(
         local_llm_load_timeout_s=get("REQCLUSTER_LOCAL_LLM_LOAD_TIMEOUT_SECONDS", 600.0, float),
         local_llm_concurrency=get("REQCLUSTER_LOCAL_LLM_CONCURRENCY", 1, int, lo=1),
         local_llm_keep_alive=get("REQCLUSTER_LOCAL_LLM_KEEP_ALIVE", "30m"),
+        local_llm_max_ctx=get("REQCLUSTER_LOCAL_LLM_MAX_CTX", 16384, int, lo=4096),
         llm_timeout_s=get("REQCLUSTER_LLM_TIMEOUT_SECONDS", 30.0, float),
         llm_max_retries=get("REQCLUSTER_LLM_MAX_RETRIES", 2, int, lo=0, hi=5),
         llm_concurrency=get("REQCLUSTER_LLM_CONCURRENCY", 4, int, lo=1),
