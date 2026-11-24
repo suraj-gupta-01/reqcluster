@@ -15,7 +15,10 @@ MAX_XLSX_UNZIPPED = 200 * 1024 * 1024
 MIN_TEXT_CHARS = 6  # legacy rule: text length > 5
 ID_NAMES = ["id", "req_id", "requirement_id", "req id", "identifier"]
 TEXT_NAMES = ["text", "requirement", "description", "requirement text", "req text", "content", "shall"]
-_TAGS = re.compile(r"</?[A-Za-z][A-Za-z0-9:-]*(\s[^<>]*)?/?>")
+_TAGS = re.compile(
+    r"</?(?:p|br|div|span|b|i|u|em|strong|li|ul|ol|font|a|sup|sub|td|tr|th|table|h[1-6])(?:\s+[\w:-]+\s*=[^<>]*|\s*)/?>",  # attributes need "=": "<a and b>" is text
+    re.IGNORECASE,
+)
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")  # C0 + DEL + C1 controls
 _WS = re.compile(r"\s+")
 
@@ -43,11 +46,15 @@ def _cell(value) -> str:
 
 def _clean(text: str) -> str:
     text = _CTRL.sub("", _TAGS.sub(" ", text))
-    return _WS.sub(" ", text).strip().strip("\"'").strip()
+    text = _WS.sub(" ", text).strip()
+    if len(text) > 1 and text[0] in "\"'" and text[-1] == text[0] and text[0] not in text[1:-1]:
+        text = text[1:-1].strip()
+    return text
 
 
-def _read_csv(data: bytes, bad: list) -> list[list[str]]:
-    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+def _read_csv(data: bytes) -> list[list[str]]:
+    encs = ("utf-16",) if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252", "latin-1")
+    for enc in encs:
         try:
             s = data.decode(enc)
             break
@@ -62,17 +69,22 @@ def _read_csv(data: bytes, bad: list) -> list[list[str]]:
     rows = [r for r in csv.reader(io.StringIO(s, newline=""), delimiter=delim) if r]
     if not rows:
         raise ValueError("no header")
-    width = len(rows[0])
-    bad.extend(1 for r in rows[1:] if len(r) > width)
-    return [rows[0]] + [r for r in rows[1:] if len(r) <= width]
+    if len(rows[0]) == 1:  # one column: commas belong to the text, never split
+        rows = [r for r in csv.reader(io.StringIO(s, newline=""), delimiter="\x1f") if r]
+    return rows
 
 
-def _read_xlsx(data: bytes) -> list[list[str]]:
+def _read_xlsx(data: bytes, uncached: list) -> list[list[str]]:
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    wf = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)
     try:
-        rows = [["" if c is None else str(c) for c in r] for r in wb.worksheets[0].iter_rows(values_only=True)]
+        raw = list(wb.worksheets[0].iter_rows(values_only=True))
+        rows = [["" if c is None else str(c) for c in r] for r in raw]
+        for r, f in zip(raw, wf.worksheets[0].iter_rows(values_only=True), strict=False):
+            uncached.extend(1 for c, v in zip(r, f, strict=False) if c is None and isinstance(v, str) and v.startswith("="))
     finally:
         wb.close()
+        wf.close()
     if not rows:
         raise ValueError("no header")
     return rows
@@ -102,9 +114,9 @@ def parse(data: bytes, filename: str, max_rows: int = 50000) -> IngestResult:
         if total > MAX_XLSX_UNZIPPED:
             raise TooLarge("The spreadsheet expands to more than 200 MB; split it into smaller files.")
 
-    bad: list = []
+    uncached: list = []
     try:
-        table = _read_xlsx(data) if kind == "xlsx" else _read_csv(data, bad)
+        table = _read_xlsx(data, uncached) if kind == "xlsx" else _read_csv(data)
     except Invalid:
         raise
     except Exception:
@@ -112,7 +124,6 @@ def parse(data: bytes, filename: str, max_rows: int = 50000) -> IngestResult:
 
     header, body = table[0], table[1:]
     width = len(header)
-    body = [r + [""] * (width - len(r)) if len(r) < width else r[:width] for r in body]
     cols = {str(c).replace("\ufeff", "").strip().lower(): i for i, c in enumerate(header)}
     text_col = next((cols[n] for n in TEXT_NAMES if n in cols), None)
     if text_col is None:
@@ -120,33 +131,51 @@ def parse(data: bytes, filename: str, max_rows: int = 50000) -> IngestResult:
             f"No requirement text column found. Columns found: {', '.join(map(str, header)) or 'none'}. "
             f"Name one of: {', '.join(TEXT_NAMES[:4])}."
         )
+    bad = 0
+    fixed = []
+    for r in body:
+        if len(r) > width:
+            if text_col == width - 1:  # unquoted commas in the last column belong to the text
+                r = r[:width - 1] + [",".join(r[width - 1:])]
+            else:
+                bad += 1
+                continue
+        fixed.append(r + [""] * (width - len(r)))
+    body = fixed
     id_col = next((cols[n] for n in ID_NAMES if n in cols), None)
     extra = {i: _cell(str(c).replace("\ufeff", "")) for i, c in enumerate(header) if i not in (text_col, id_col)}
     extra = {i: n for i, n in extra.items() if n}
 
     stats = {"rows_read": len(body), "rows_kept": 0, "duplicates": 0, "empty_dropped": 0,
-             "truncated": 0, "bad_lines": len(bad)}
+             "truncated": 0, "bad_lines": bad}
     warnings: list[str] = []
     if bad:
-        warnings.append(f"Skipped {len(bad)} malformed line(s).")
+        warnings.append(f"Skipped {bad} malformed line(s).")
+    if uncached:
+        warnings.append(f"{len(uncached)} formula cell(s) have no cached value and were read as empty; open and save the file in Excel first.")
+    short_ids: list[str] = []
+    dup_ids: list[str] = []
 
     seen_text: set[str] = set()
     seen_ids: dict[str, int] = {}
     used_ids: set[str] = set()
     out: list[RequirementIn] = []
-    for row in body:
+    for line, row in enumerate(body, 1):
         raw_id = row[id_col] if id_col is not None else ""
         raw = row[text_col]
         ex = {i: row[i] for i in extra}
         text = _clean(str(raw))
+        label = _cell(raw_id) or f"row {line}"
         if len(text) < MIN_TEXT_CHARS:
             stats["empty_dropped"] += 1
+            short_ids.append(label)
             continue
         truncated = len(text) > MAX_TEXT_CHARS
         text = text[:MAX_TEXT_CHARS]  # before the dedupe key: stored texts must be unique
         key = text.casefold()
         if key in seen_text:
             stats["duplicates"] += 1
+            dup_ids.append(label)
             continue
         seen_text.add(key)
         stats["truncated"] += truncated
@@ -167,6 +196,10 @@ def parse(data: bytes, filename: str, max_rows: int = 50000) -> IngestResult:
     if not out:
         raise Invalid("No requirements found in the file (all rows were empty).")
     stats["rows_kept"] = len(out)
+    for ids, what in ((short_ids, "empty or too short (under 6 characters)"), (dup_ids, "duplicate text")):
+        if ids:
+            ex = ", ".join(ids[:5]) + (", ..." if len(ids) > 5 else "")
+            warnings.append(f"Dropped {len(ids)} {what} row(s), e.g. {ex}.")
     if stats["truncated"]:
         warnings.append(f"{stats['truncated']} text(s) were truncated to {MAX_TEXT_CHARS} characters.")
     if len(out) < 5:

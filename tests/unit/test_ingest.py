@@ -141,3 +141,32 @@ def test_c1_control_characters_are_stripped():
     # \x80-\x9f are invisible control codes (cp1252/latin-1 mojibake); they reached cluster labels
     r = parse("text\nThe pump\x85 shall\x90 start within 5 s\n".encode(), "a.csv").requirements[0]
     assert r.text == "The pump shall start within 5 s"
+
+
+def test_one_column_and_last_column_commas_kept():
+    r = parse(csv_bytes("text\nThe brake shall stop, then hold\nThe pump shall run, or idle\n"), "a.csv")
+    assert len(r.requirements) == 2 and r.stats["bad_lines"] == 0
+    r = parse(csv_bytes("id,text\nR1,The brake shall stop, then hold\nR2,The pump shall run, or idle, ok\n"), "a.csv")
+    assert texts(r) == ["The brake shall stop, then hold", "The pump shall run, or idle, ok"]
+
+
+def test_drop_warnings():
+    r = parse(csv_bytes(f"id,text\nR1,{A}\nR2,{A}\nR3,short\nR4,{B}\n"), "a.csv")
+    w = " ".join(r.warnings)
+    assert "1 duplicate" in w and "R2" in w and "1 empty or too short" in w and "R3" in w
+
+
+def test_tags_and_quotes():
+    r = parse(csv_bytes('id,text\nR1,show <UserName> in the header\nR2,"t<a and b>c wins"\n'
+                        "R3,<p>xxxxxx</p>\nR4,'Login' button\nR5,\"\"\"quoted\"\"\"\n"), "a.csv")
+    assert texts(r) == ["show <UserName> in the header", "t<a and b>c wins", "xxxxxx", "'Login' button", "quoted"]
+
+
+def test_utf16_csv():
+    r = parse(("id\ttext\nR1\t" + A + "\nR2\t" + B + "\n").encode("utf-16"), "a.csv")
+    assert texts(r) == [A, B]
+
+
+def test_xlsx_uncached_formula_warns():
+    r = parse(xlsx([["id", "text"], ["R1", A], ["R2", B], ["R3", "=A1&B1"]]), "a.xlsx")
+    assert any("formula" in w for w in r.warnings)

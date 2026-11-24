@@ -58,6 +58,10 @@ def export_reqif(b: ExportBundle) -> bytes:
     attr_def(sa, "STRING", "_ad-reqid", "ReqID")
     attr_def(sa, "XHTML", "_ad-text", "Text")
     attr_def(sa, "STRING", "_ad-cluster", "Cluster")
+    akeys = sorted({k for r in b.requirements for k in r.attributes})
+    aid = {k: xml_id("_ad-attr-", k, seen) for k in akeys}
+    for k in akeys:
+        attr_def(sa, "STRING", aid[k], k)
     soh = _el(types, "SPEC-OBJECT-TYPE", {"IDENTIFIER": "_sot-heading", "LONG-NAME": "Heading",
                                           "LAST-CHANGE": now})
     attr_def(_el(soh, "SPEC-ATTRIBUTES"), "STRING", "_ad-heading", "Heading")
@@ -88,6 +92,9 @@ def export_reqif(b: ExportBundle) -> bytes:
         _el(_el(av, "DEFINITION"), "ATTRIBUTE-DEFINITION-XHTML-REF", text="_ad-text")
         ET.SubElement(_el(av, "THE-VALUE"), f"{{{XHTML_NS}}}div").text = xml_safe(r.text)
         sval(vals, "_ad-cluster", r.cluster_label)
+        for k in akeys:
+            if k in r.attributes:
+                sval(vals, aid[k], "" if r.attributes[k] is None else str(r.attributes[k]))
 
     specs = _el(rc, "SPECIFICATIONS")
     spec = _el(specs, "SPECIFICATION", {"IDENTIFIER": xml_id("_", "spec-1", seen),

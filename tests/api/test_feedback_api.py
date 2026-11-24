@@ -39,3 +39,9 @@ def test_active_learning(client):
     assert client.get(f"{u}/quality").json()[0]["revision"] == 1
     assert client.get(f"{u}/uncertainty", params={"top_k": 0}).status_code == 422
     assert client.get("/api/sessions/999/quality").status_code == 404
+
+
+def test_export_content_disposition(client):
+    sid, _, _ = setup(client)
+    r = client.get(f"/api/sessions/{sid}/feedback/export", params={"format": "json"})
+    assert r.headers["content-disposition"] == f'attachment; filename="feedback_{sid}.json"'

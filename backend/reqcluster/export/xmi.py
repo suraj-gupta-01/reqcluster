@@ -49,6 +49,11 @@ def export_sysml(b: ExportBundle) -> bytes:
         cm.set(_xmi("type"), "uml:Comment")
         cm.set(_xmi("id"), xml_id("_txt_", r.ordinal, seen))
         ET.SubElement(cm, "body").text = xml_safe(r.text)
+        for k in sorted(r.attributes):
+            ac = ET.SubElement(cls, "ownedComment")
+            ac.set(_xmi("type"), "uml:Comment")
+            ac.set(_xmi("id"), xml_id("_attr_", f"{r.ordinal}_{k}", seen))
+            ET.SubElement(ac, "body").text = xml_safe(f"{k}: {r.attributes[k]}")
 
     for i, (src, tgt, typ, _w) in enumerate(b.edges):
         if src not in class_of or tgt not in class_of:

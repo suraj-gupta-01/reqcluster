@@ -14,9 +14,9 @@ import {
   getFeedback,
   reviewFeedback,
   getConstraints,
-  feedbackExportUrl,
   getClusters,
 } from '../api/endpoints.js'
+import { download } from '../api/client.js'
 import { useApi } from '../hooks/useApi.js'
 import { useSession } from '../state/SessionContext.jsx'
 import { getErrorMessage, isConflict } from '../utils/format.js'
@@ -99,20 +99,18 @@ export default function ReviewQueuePage() {
             </button>
             {exportOpen && (
               <div className="absolute right-0 mt-2 w-48 bg-slate-900 border border-slate-700/80 rounded-lg shadow-xl overflow-hidden z-30">
-                <a
-                  href={feedbackExportUrl(selectedSession, 'csv')}
-                  onClick={() => setExportOpen(false)}
-                  className="flex items-center gap-2 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors border-b border-slate-800"
+                <button
+                  onClick={() => { setExportOpen(false); download(`/sessions/${selectedSession}/feedback/export`, `feedback_${selectedSession}.csv`, { format: 'csv' }).catch(() => {}) }}
+                  className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors border-b border-slate-800"
                 >
                   <FileSpreadsheet size={14} className="text-emerald-400" /> Export as CSV
-                </a>
-                <a
-                  href={feedbackExportUrl(selectedSession, 'json')}
-                  onClick={() => setExportOpen(false)}
-                  className="flex items-center gap-2 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors"
+                </button>
+                <button
+                  onClick={() => { setExportOpen(false); download(`/sessions/${selectedSession}/feedback/export`, `feedback_${selectedSession}.json`, { format: 'json' }).catch(() => {}) }}
+                  className="w-full flex items-center gap-2 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800 hover:text-slate-100 transition-colors"
                 >
                   <FileCode size={14} className="text-amber-400" /> Export as JSON
-                </a>
+                </button>
               </div>
             )}
           </div>

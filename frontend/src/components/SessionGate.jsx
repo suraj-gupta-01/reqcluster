@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader } from 'lucide-react'
 import { useSession } from '../state/SessionContext.jsx'
@@ -31,7 +31,7 @@ export default function SessionGate({ children }) {
     const banner = session.status === 'error'
       ? `Last run ${lj?.status ?? 'failed'}${lj?.error ? `: ${lj.error}` : ''}; showing revision ${session.revision}`
       : active ? `Re-clustering… showing revision ${session.revision}${job ? ` (${Math.round((job.progress ?? 0) * 100)}%)` : ''}` : null
-    return <>{banner && <div className="px-4 py-2 text-xs text-amber-300/90 bg-amber-900/20 border-b border-amber-900/30">{banner}</div>}{children}</>
+    return <>{banner && <div className="px-4 py-2 text-xs text-amber-300/90 bg-amber-900/20 border-b border-amber-900/30">{banner}</div>}<Fragment key={session.revision}>{children}</Fragment></>
   }
 
   const run = async () => {

@@ -190,3 +190,42 @@ def test_pdf_chart_labels_render_without_missing_glyph_warnings():
         warnings.simplefilter("error")  # any warning fails the test
         png = _bar_png(clusters)
     assert png  # chart still rendered
+
+
+def _attr_session():
+    from reqcluster.ingest import parse
+    from reqcluster.services import sessions
+
+    init_db()
+    res = parse(b"id,text,Section,name\nR1,The pump shall start,Temperature Control,mine\n", "a.csv")
+    return sessions.create(res, "a").id
+
+
+def test_attributes_in_every_format():
+    from xml.dom import minidom
+
+    sid = _attr_session()
+    for fmt in ("reqif", "sysml"):
+        data = export(sid, fmt)[0]
+        minidom.parseString(data)
+        assert b"Temperature Control" in data
+    assert b'LONG-NAME="Section"' in export(sid, "reqif")[0]
+    fields = json.loads(export(sid, "jama")[0])["items"][0]["fields"]
+    assert fields["Section"] == "Temperature Control"
+    assert fields["name"] == "R1"  # attribute "name" never overwrites built-in fields
+
+
+def test_pdf_cjk_uses_unicode_font():
+    from reportlab.pdfbase import pdfmetrics
+
+    sid = make(["温度制御 shall work"], [0])
+    assert export(sid, "pdf")[0].startswith(b"%PDF")
+    if "RCUni" not in pdfmetrics.getRegisteredFontNames():
+        pytest.skip("no Unicode TTF available")
+
+
+def test_search_is_case_insensitive_for_non_ascii():
+    from reqcluster.services import sessions
+
+    sid = make(["Überwachung der Temperatur"], [0])
+    assert sessions.requirements(sid, search="überwachung")[1] == 1

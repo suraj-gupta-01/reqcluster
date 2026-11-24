@@ -32,7 +32,8 @@ def queue(sid: PathId, status: Literal["pending", "approved", "rejected"] | None
 @router.get("/sessions/{sid}/feedback/export")
 def export(sid: PathId, format: Literal["csv", "json"] = "csv") -> Response:
     body, media = feedback.export(sid, format)
-    return Response(body, media_type=media)
+    return Response(body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="feedback_{sid}.{format}"'})
 
 
 @router.post("/sessions/{sid}/feedback/{fid}/approve")

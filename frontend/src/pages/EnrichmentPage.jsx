@@ -86,15 +86,20 @@ function Enrichment({ sessionId, reloadSession }) {
   const status = useMemo(() => {
     if (!results.length) return null
     const succeeded = results.filter(r => r.status === 'succeeded').length
+    // same rule as backend texts_for_mode: template fallback from a real provider is not usable
+    const usable = results.filter(r => r.status === 'succeeded' && !(r.source === 'fallback' && r.provider !== 'mock')).length
     return {
       session_id: sessionId,
-      status: succeeded === results.length ? 'complete' : 'partial',
+      status: usable === results.length ? 'complete' : 'partial',
       total: results.length,
       succeeded,
       failed: results.length - succeeded,
       pending: 0,
       provider: results[0].provider,
-      warnings: [...new Set(results.flatMap(r => r.warnings || []))],
+      warnings: [
+        ...(usable < succeeded ? [`${usable} usable, ${succeeded - usable} fallback (re-run enrichment to retry)`] : []),
+        ...new Set(results.flatMap(r => r.warnings || [])),
+      ],
     }
   }, [results, sessionId])
   const enrichmentReady = status?.status === 'complete'
