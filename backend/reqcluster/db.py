@@ -1,11 +1,11 @@
 """Lazy SQLAlchemy engine and session helpers."""
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event, func, insert, select, text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -26,6 +26,9 @@ def _build(url: str) -> Engine:
 
     @event.listens_for(engine, "connect")
     def _pragmas(conn, _record):
+        # SQLite's built-in LOWER (used by ILIKE) is ASCII-only
+        conn.create_function("lower", 1, lambda v: v.lower() if isinstance(v, str) else v,
+                             deterministic=True)
         cur = conn.cursor()
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA foreign_keys=ON")
@@ -78,19 +81,42 @@ def session_scope() -> Iterator[Session]:
         s.close()
 
 
+def _m1(conn: Connection) -> None:
+    conn.execute(text("ALTER TABLE runs ADD COLUMN artifact VARCHAR"))
+    conn.execute(text("UPDATE runs SET artifact = CAST(id AS VARCHAR) || '.npz'"))
+    conn.execute(text("ALTER TABLE runs ADD COLUMN provenance JSON"))
+    conn.execute(text("UPDATE runs SET provenance = '{}'"))
+
+
+MIGRATIONS: list[tuple[int, Callable[[Connection], None]]] = [(1, _m1)]
+
+
 def init_db() -> None:
-    from reqcluster.models import Base
+    from sqlalchemy import inspect
+
+    from reqcluster.models import Base, SchemaVersion
 
     engine = get_engine()
+    with engine.begin() as conn:
+        existed = inspect(conn).has_table("sessions")
+        # migrations only alter existing tables; create_all creates new ones
+        Base.metadata.create_all(conn)
+        if not existed:
+            conn.execute(insert(SchemaVersion), [{"version": MIGRATIONS[-1][0]}])
+        else:
+            current = conn.scalar(select(func.max(SchemaVersion.version))) or 0
+            for version, migrate in MIGRATIONS:
+                if version > current:
+                    migrate(conn)
+                    conn.execute(insert(SchemaVersion), [{"version": version}])
     _check_schema(engine, Base.metadata)
-    Base.metadata.create_all(engine)
 
 
 def _check_schema(engine: Engine, metadata) -> None:
     """Fail fast when an existing database predates the current models.
 
-    create_all only creates missing tables; it never adds columns, so an older database would
-    500 on every query. There are no migrations: the data is left untouched and the operator decides.
+    create_all only creates missing tables; it never adds columns, so a database that missed a migration would
+    500 on every query. The data is left untouched and the operator decides.
     """
     from sqlalchemy import inspect
 
@@ -103,7 +129,7 @@ def _check_schema(engine: Engine, metadata) -> None:
             missing += [f"{table.name}.{c.name}" for c in table.columns if c.name not in have]
     if missing:
         raise RuntimeError(
-            f"The database at {engine.url.render_as_string(hide_password=True)} was created by an "
-            f"older ReqCluster version (missing columns: {', '.join(missing[:8])}"
+            f"The database at {engine.url.render_as_string(hide_password=True)} has a schema "
+            f"that no migration brings up to date (missing columns: {', '.join(missing[:8])}"
             f"{' ...' if len(missing) > 8 else ''}). Move that database file aside (or point "
             "DATABASE_URL at a new database) and restart; ReqCluster creates a fresh schema.")

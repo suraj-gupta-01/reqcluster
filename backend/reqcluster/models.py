@@ -77,6 +77,8 @@ class RunRow(Base):
     edit_seq: Mapped[int] = mapped_column(Integer, default=0)
     max_cluster_id: Mapped[int] = mapped_column(Integer, default=-1)  # highest id ever used
     created_at: Mapped[datetime] = _ts(default=_now)
+    artifact: Mapped[str | None] = mapped_column(String, nullable=True)
+    provenance: Mapped[dict] = mapped_column(JSON, default=dict, nullable=True)
 
 
 class AssignmentRow(Base):
@@ -255,3 +257,8 @@ def to_job(row: JobRow) -> Job:
         started_at=row.started_at,
         finished_at=row.finished_at,
     )
+
+
+class SchemaVersion(Base):
+    __tablename__ = "schema_version"
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
