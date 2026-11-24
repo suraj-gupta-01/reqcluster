@@ -37,8 +37,9 @@ class ClusteringParams(BaseModel):
         default="hdbscan",
         description="ward: ward linkage draws the groups (silhouette-chosen k) while HDBSCAN "
                     "still flags outliers; better on large mixed-domain sets, worse on uav2k. "
-                    "llm: an LLM proposes topics and assigns every requirement (needs an LLM "
-                    "provider, ~2 s/requirement locally; best on small sets with ambiguous themes).")
+                    "llm: an LLM proposes topics and labels at most 200 requirements, the rest "
+                    "are inferred from them (needs an LLM provider; best on sets with "
+                    "ambiguous themes).")
     min_cluster_size: int | None = Field(default=None, ge=2)  # None = auto
     min_samples: int = Field(default=3, ge=1)
     sim_threshold: float | None = Field(default=None, ge=0.0, le=1.0)  # None = per-model default

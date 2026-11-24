@@ -33,7 +33,7 @@ from reqcluster.services.sessions import unlink_runs
 
 KEEP_RUNS = 5
 WARD_MAX = 20000
-LLM_MAX = 1000
+CLASSIFY_SAMPLE = 200
 
 
 class ClusteringSummary(BaseModel):
@@ -47,16 +47,9 @@ class ClusteringSummary(BaseModel):
 
 
 def start(sid: int, params: ClusteringParams) -> Job:
-    if params.clusterer == "llm":
-        if effective_provider(get_settings()) == "mock":
-            raise Invalid("LLM topics need an LLM provider: start Ollama with the configured model, or set REQCLUSTER_LLM_PROVIDER to local "
+    if params.clusterer == "llm" and effective_provider(get_settings()) == "mock":
+        raise Invalid("LLM topics need an LLM provider: start Ollama with the configured model, or set REQCLUSTER_LLM_PROVIDER to local "
                           "or openai")
-        with session_scope() as s:
-            n = s.scalar(select(func.count()).select_from(RequirementRow)
-                         .where(RequirementRow.session_id == sid))
-        if n > LLM_MAX:
-            raise Invalid(f"llm topics support at most {LLM_MAX} requirements ({n} given); "
-                          "use hdbscan")
     if params.clusterer == "ward":  # linkage builds an O(n^2) pdist: 4.9 GB at 35k requirements
         with session_scope() as s:
             n = s.scalar(select(func.count()).select_from(RequirementRow)
@@ -119,7 +112,7 @@ def _run(ctx: JobContext, sid: int, params: ClusteringParams) -> ClusteringSumma
     res = pipeline.run(emb, texts, params.model_copy(update={"clusterer": "hdbscan"})
                        if use_llm else params, seed=seed, threads=settings.threads,
                        progress=lambda frac, step: ctx.progress(0.6 + 0.35 * frac, step),
-                       relabel=_llm_relabel(ctx, texts, seed, llm_warnings) if use_llm else None)
+                       relabel=_llm_relabel(ctx, texts, emb, seed, llm_warnings) if use_llm else None)
     res.warnings.extend(llm_warnings)
     ctx.check_cancel()
     m = metrics.compute(res.labels, res.x10, seed)
@@ -135,7 +128,7 @@ def _run(ctx: JobContext, sid: int, params: ClusteringParams) -> ClusteringSumma
                              durations=res.durations, metrics=m)
 
 
-def _llm_relabel(ctx, texts, seed, warnings):
+def _llm_relabel(ctx, texts, emb, seed, warnings):
     def relabel(labels, _x10):
         gw = get_gateway()
         topics = topics_mod.discover(gw, texts, seed=seed)
@@ -143,15 +136,22 @@ def _llm_relabel(ctx, texts, seed, warnings):
             warnings.append("LLM topics unavailable: used hdbscan clusters")
             return None
         ctx.progress(0.6, "classifying")
-        lab = topics_mod.classify(
-            gw, texts, topics,
+        # evidence (exp/llm_propagate.py): LLM on 200 spread rows + classifier loses <=.004 ARI
+        # vs LLM on every row; filling LLM-unassigned rows the same way changes ARI by -.002
+        idx = topics_mod.spread_sample(emb, CLASSIFY_SAMPLE)
+        lab_s = topics_mod.classify(
+            gw, [texts[i] for i in idx], topics,
             progress=lambda done, total: ctx.progress(0.6 + 0.35 * done / max(total, 1),
                                                       "classifying"))
-        for c in np.unique(labels[labels >= 0]):  # unassigned rows follow their hdbscan cluster
-            inside = labels == c
-            got = lab[inside & (lab >= 0)]
-            if len(got):
-                lab[inside & (lab < 0)] = np.bincount(got).argmax()
+        if not (lab_s >= 0).any():
+            warnings.append("LLM topics: classification failed: used hdbscan clusters")
+            return None
+        missed = int((lab_s < 0).sum())
+        if missed:
+            warnings.append(f"LLM topics: {missed} of {len(idx)} sampled requirement(s) were not "
+                            "classified by the LLM; their topic was inferred from similar "
+                            "requirements")
+        lab = topics_mod.propagate(emb, idx, lab_s)
         used = sorted(set(lab[lab >= 0].tolist()))
         return lab, {i: topics[i].name for i in used}
     return relabel

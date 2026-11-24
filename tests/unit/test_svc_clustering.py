@@ -177,3 +177,30 @@ def test_llm_clusterer(monkeypatch):
     with session_scope() as s:
         run = s.scalars(select(RunRow).order_by(RunRow.revision.desc())).first()
         assert "LLM topics unavailable: used hdbscan clusters" in run.warnings
+
+
+def test_llm_clusterer_samples_and_survives_failed_batches(monkeypatch):
+    from reqcluster.llm import topics as T
+    sid = make(60)
+    base = clustering.get_settings()
+    monkeypatch.setattr(clustering, "get_settings", lambda: _LLMSettings(base))
+    monkeypatch.setattr(clustering, "get_gateway", lambda: None)
+    monkeypatch.setattr(clustering, "CLASSIFY_SAMPLE", 12)
+    monkeypatch.setattr(T, "discover", lambda *a, **k: [T.Topic(name=n) for n in TOPICS])
+    seen = []
+
+    def ok(gw, texts, topics, **k):
+        seen.append(texts)
+        return np.array([TOPICS.index(next(t for t in TOPICS if t in x)) for x in texts])
+
+    monkeypatch.setattr(T, "classify", ok)
+    clustering.start(sid, ClusteringParams(clusterer="llm"))
+    assert len(seen[0]) == 12
+    with session_scope() as s:
+        assert {c.label for c in s.scalars(select(ClusterRow))} == set(TOPICS)
+        assert s.scalar(select(func.count()).select_from(ClusterRow).where(ClusterRow.label == "noise")) in (0, None)
+    monkeypatch.setattr(T, "classify", lambda gw, texts, topics, **k: np.full(len(texts), -1))
+    clustering.start(sid, ClusteringParams(clusterer="llm"))
+    with session_scope() as s:
+        run = s.scalars(select(RunRow).order_by(RunRow.revision.desc())).first()
+        assert "LLM topics: classification failed: used hdbscan clusters" in run.warnings

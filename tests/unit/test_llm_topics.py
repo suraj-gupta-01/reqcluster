@@ -1,3 +1,4 @@
+import numpy as np
 
 from reqcluster.llm import topics as T
 from reqcluster.llm.gateway import LLMResult
@@ -30,3 +31,25 @@ def test_classify_batches_and_invalid_ids():
     tops = [T.Topic(name="a"), T.Topic(name="b")]
     out = T.classify(Gw(asg=asg), ["r"] * 4, tops, batch=3, progress=lambda *_: None)
     assert out.tolist() == [1, -1, -1, 0]
+
+
+def _groups():
+    rng = np.random.default_rng(0)
+    c = np.eye(3)
+    return np.vstack([c[g] + rng.normal(0, .01, (20, 3)) for g in range(3)])
+
+
+def test_spread_sample_one_per_group_and_all_when_small():
+    X = _groups()
+    assert sorted(i // 20 for i in T.spread_sample(X, 3)) == [0, 1, 2]
+    assert T.spread_sample(X[:5], 5).tolist() == [0, 1, 2, 3, 4]
+
+
+def test_propagate_labels_rest_and_keeps_llm_labels():
+    X = _groups()
+    idx = np.array([0, 1, 2, 20, 21, 40, 41])
+    lab = np.array([0, 0, 1, 1, 1, 2, -1])  # row 2 deliberately off-group: LLM label must win
+    out = T.propagate(X, idx, lab)
+    assert out[2] == 1 and out[41] == 2 and out[5] == 0 and out[30] == 1 and out[50] == 2
+    one = T.propagate(X, idx, np.array([0, 0, -1, -1, -1, -1, -1]))
+    assert one[[0, 1]].tolist() == [0, 0] and (one[2:] == -1).all()

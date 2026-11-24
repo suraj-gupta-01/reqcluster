@@ -70,3 +70,32 @@ def classify(gateway, texts, topics, provider=None, batch=20, progress=None) -> 
         if progress:
             progress(min(b + batch, len(texts)), len(texts))
     return lab
+
+
+def spread_sample(X, m) -> np.ndarray:
+    """Farthest-point sample of m rows (L2-normalised, start at row 0); sorted indices."""
+    n = len(X)
+    if n <= m:
+        return np.arange(n)
+    Xn = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+    picked = [0]
+    d = ((Xn - Xn[0]) ** 2).sum(1)
+    for _ in range(m - 1):
+        i = int(d.argmax())
+        picked.append(i)
+        d = np.minimum(d, ((Xn - Xn[i]) ** 2).sum(1))
+    return np.sort(np.array(picked))
+
+
+def propagate(X, idx, lab_idx) -> np.ndarray:
+    """Label every row: classifier trained on LLM-labelled sampled rows; LLM labels kept."""
+    from sklearn.linear_model import LogisticRegression
+    idx, lab_idx = np.asarray(idx), np.asarray(lab_idx)
+    ok = lab_idx >= 0
+    if len(set(lab_idx[ok].tolist())) < 2:
+        out = np.full(len(X), -1, dtype=np.int64)
+    else:
+        clf = LogisticRegression(C=10, max_iter=2000).fit(X[idx][ok], lab_idx[ok])
+        out = clf.predict(X).astype(np.int64)
+    out[idx[ok]] = lab_idx[ok]
+    return out
