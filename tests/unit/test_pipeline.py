@@ -89,7 +89,8 @@ def test_reduce_never_runs_umap_concurrently(monkeypatch):
 
     monkeypatch.setattr(umap, "UMAP", FakeUMAP)
     X = rand(40)[0]
-    ts = [threading.Thread(target=reduce.reduce, args=(X, 0)) for _ in range(3)]
+    fns = [reduce.reduce, reduce.layout10, reduce.reduce, reduce.layout10]
+    ts = [threading.Thread(target=f, args=(X, 0)) for f in fns]
     for t in ts:
         t.start()
     for t in ts:
@@ -273,3 +274,43 @@ def test_rescue_radius_ignores_one_stray_member():
     X = np.array(members + [v(0.9), v(0.03)])
     lab = np.array([0] * 32 + [-1, -1])
     assert rescue(X, lab).tolist()[32:] == [-1, 0]  # far row stays noise, near row joins
+
+
+def test_consensus_runs_skip_viz_layout(monkeypatch):
+    from reqcluster.ml import reduce
+
+    calls = {"reduce": 0, "layout10": 0}
+    for name in calls:
+        real = getattr(reduce, name)
+
+        def wrap(*a, _f=real, _n=name):
+            calls[_n] += 1
+            return _f(*a)
+        monkeypatch.setattr(reduce, name, wrap)
+    pipeline.run(*blobs(), P(), seed=7)
+    assert calls == {"reduce": 1, "layout10": pipeline.CONSENSUS_RUNS - 1}
+
+
+def test_app_embeddings_of_sample_avoid_bad_consensus_mode():
+    from pathlib import Path
+
+    import pandas as pd
+    from sklearn.metrics import adjusted_rand_score
+
+    X = np.load(Path(__file__).parent / "fixtures" / "sample_minilm_app.npy")
+    df = pd.read_csv(Path(__file__).resolve().parents[2] / "data" / "sample_requirements.csv",
+                     keep_default_na=False)
+    # Before the fix seeds 0,1,2 gave ARI .295/.288/.282 (k 7). UMAP float chaos means another CPU
+    # may draw differently; the threshold sits below the ~.45 p10 of the fixed pipeline.
+    for seed in (0, 1, 2):
+        r = pipeline.run(X, df["text"].tolist(), P(), seed=seed)
+        ari = adjusted_rand_score(df["module"], r.labels)
+        assert ari >= 0.42, (seed, ari)
+
+
+@pytest.mark.parametrize("n", [120, 1100])
+def test_layout10_with_precomputed_knn_is_identical(n):
+    from reqcluster.ml import reduce
+
+    X = rand(n)[0]
+    assert np.array_equal(reduce.layout10(X, 3, 20), reduce.layout10(X, 3, 20, knn=reduce.knn(X)))

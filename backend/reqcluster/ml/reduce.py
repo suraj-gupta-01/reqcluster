@@ -53,21 +53,55 @@ def _viz_epochs(n: int) -> int:
     return 100 if n <= 20_000 else 50
 
 
-def _umap(X: np.ndarray, seed: int, n: int) -> tuple[np.ndarray, np.ndarray]:
+def _nn(n: int) -> int:
+    return min(80, max(15, n // 100), n - 1)
+
+
+def knn(X: np.ndarray) -> tuple:
+    """The precomputed_knn _umap10 would build; computed once it gives identical graphs for every seed."""
+    n = len(X)
+    if EXACT_KNN_MIN <= n <= EXACT_KNN_MAX:
+        return _exact_knn(X, _nn(n))
+    if 20 <= n < EXACT_KNN_MIN:
+        from umap import distances as dist
+        from umap.umap_ import nearest_neighbors
+
+        with _UMAP_LOCK:  # numba kernels: same no-concurrency rule as UMAP itself
+            dmat = dist.numba_aware_pairwise_distances(X, metric=dist.named_distances["cosine"])
+            return nearest_neighbors(dmat, _nn(n), "precomputed", {}, False, None)
+    return (None, None, None)
+
+
+def _umap10(X: np.ndarray, seed: int, n: int, epochs: int, knn=None) -> np.ndarray:
     import umap  # lazy: slow import
 
     # No PCA50 before UMAP: on raw cosine embeddings ARI rises uav2k .934->.987, uav10k .908->.958,
     # multidomain .636->.649, and 10k is faster (findings/exp/pca_threshold.py, 3 seeds).
-    nn = min(80, max(15, n // 100), n - 1)
+    nn = _nn(n)
     with warnings.catch_warnings():  # safe: callers hold _UMAP_LOCK
         # exact kNN carries no search index; that only disables UMAP.transform, which we never call
         warnings.filterwarnings("ignore", message=r"precomputed_knn\[2\]", category=UserWarning)
-        x10 = umap.UMAP(
-            n_components=10, metric="cosine", n_neighbors=nn, min_dist=0.0, n_epochs=200,
+        return umap.UMAP(
+            n_components=10, metric="cosine", n_neighbors=nn, min_dist=0.0, n_epochs=epochs,
             init="random", random_state=seed, n_jobs=1, compatibility_layout=True,  # seeded = 1 thread
-            precomputed_knn=(_exact_knn(X, nn) if EXACT_KNN_MIN <= n <= EXACT_KNN_MAX
-                             else (None, None, None)),
+            precomputed_knn=knn or (_exact_knn(X, nn) if EXACT_KNN_MIN <= n <= EXACT_KNN_MAX
+                                    else (None, None, None)),
         ).fit_transform(X)
+
+
+def layout10(X: np.ndarray, seed: int, epochs: int = 200, knn=None) -> np.ndarray:
+    """10-D clustering layout only (no 2-D viz UMAP)."""
+    X = np.asarray(X, dtype=np.float32)
+    if len(X) < 20:
+        return reduce(X, seed)[0]
+    with _UMAP_LOCK:
+        return _umap10(X, seed, len(X), epochs, knn).astype(np.float32)
+
+
+def _umap(X: np.ndarray, seed: int, n: int) -> tuple[np.ndarray, np.ndarray]:
+    import umap  # lazy: slow import
+
+    x10 = _umap10(X, seed, n, 200)
     # viz only: 100 epochs at 10k rows 28.9s -> 5.4s (vs 200); clustering uses x10
     xy = umap.UMAP(
         n_components=2, metric="euclidean", n_neighbors=min(15, n - 1), min_dist=0.1,

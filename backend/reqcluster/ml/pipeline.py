@@ -14,14 +14,20 @@ from . import cluster, labels as L, graph, keywords, reduce
 # ~12% -> ~4%; 14/16 model x set pairs improve (dependency_gold drops: finer clusters). At
 # 1.2-2k: multidomain gte .726 -> .759, uav_fms_2k MiniLM .992 -> .982. The cap bounds the n^2
 # co-association matrix and the extra UMAP runs (about 4 x 5 s at 2k rows on CPU).
-CONSENSUS_MIN, CONSENSUS_MAX, CONSENSUS_RUNS = 20, 2000, 5
+# UMAP is chaotic under float noise (1e-7 input noise gives an unrelated layout), so 5 runs could
+# all land in one of two modes (app embeddings of data/sample: ARI .29 vs ~.48). 9 sets x 20 draws
+# (findings/exp/consensus_variance.py): 20 runs, extras on the 10-D layout only at 100 epochs: mean
+# ARI .469 -> .473, p10 .439 -> .458, pairwise agreement .792 -> .846; granularity-limited sets lose ~.02.
+CONSENSUS_MIN, CONSENSUS_MAX, CONSENSUS_RUNS = 20, 2000, 20
+CONSENSUS_EPOCHS = 100
 
 
 def _cluster(X, x10, params: ClusteringParams, mcs: int, seed: int):
     hdb, probs = cluster.hdbscan(x10, mcs, params.min_samples)
     if params.clusterer != "ward" and CONSENSUS_MIN <= len(x10) <= CONSENSUS_MAX:
-        runs = [hdb] + [cluster.hdbscan(reduce.reduce(X, (seed + i) % 2**32)[0], mcs,
-                                        params.min_samples)[0] for i in range(1, CONSENSUS_RUNS)]
+        g = reduce.knn(X)
+        runs = [hdb] + [cluster.hdbscan(reduce.layout10(X, (seed + i) % 2**32, CONSENSUS_EPOCHS, g),
+                                        mcs, params.min_samples)[0] for i in range(1, CONSENSUS_RUNS)]
         return cluster.consensus(runs, mcs, params.min_samples, X)
     if params.clusterer != "ward" or (hdb == -1).all():
         return hdb, probs
