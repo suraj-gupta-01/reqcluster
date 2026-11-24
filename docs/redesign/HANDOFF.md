@@ -64,6 +64,11 @@ LLM plumbing:
 Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Acceptance and hardening (175) were last run at `22ad869`, so re-run them.
 
 ## In progress / next, in order
+0. **Done since the first version of this file:** S2 `b6c2d1a` (uuid run files), S4 `142e055` (provenance), S3 `3bc80a6` (edits guarded in the transaction). Tests at `3bc80a6`: unit+api 434 + 1 strict xfail, acceptance+hardening 176, ruff, frontend lint and build all pass. Items 1-3 below are DONE.
+   **NEW, top priority: the pipeline is chaotic under float noise.**
+   - On `sample`, embeddings from the app's `embeddings.embed` and from a direct `SbertEmbedder.encode` differ by at most 1e-7 (batching noise), yet `pipeline.run(seed=0)` gives ARI .295 (k 7) vs .526 (k 11). The same data on another machine or batch size gives a different clustering.
+   - Smoke test end to end through the API (`scratchpad/smoke/smoke.py`, MiniLM on CPU, seed 0): aerospace .516, sample .295, stress_600 .915 (the strip now really applies), adversarial .401 (562/600 rows; ingest warns about dropped rows).
+   - Experiment `docs/redesign/findings/exp/stability.py` (written by a builder; check whether it finished: `var/cache/gate/stability.jsonl`) tests 10 noise trials per set for: current / round embeddings to 4 decimals / 10 consensus runs / both. Adopt the variant that maximises pairwise agreement without lowering mean ARI by more than .01, with a test that two runs on 1e-7-perturbed embeddings give identical labels.
 1. **S2, run files** (a builder was running when the chat ended):
    - A new module `backend/reqcluster/runfiles.py` stores each run under a uuid file name in `runs.artifact` (write before commit, `os.replace`).
    - `sessions.delete` unlinks only the names it read in the same transaction.
