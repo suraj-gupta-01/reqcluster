@@ -7,6 +7,7 @@ import numpy as np
 from pydantic import BaseModel
 from sqlalchemy import delete as sa_delete, func, insert, select, or_
 
+from reqcluster import runfiles
 from reqcluster.config import get_settings
 from reqcluster.db import session_scope
 from reqcluster.domain import ClusterInfo, Job, SessionStatus
@@ -166,16 +167,6 @@ def get(sid: int) -> SessionOut:
         return _out(s, _row(s, sid))
 
 
-def unlink_runs(run_ids) -> None:
-    d = get_settings().runs_dir
-    for rid in run_ids:
-        try:
-            (d / f"{rid}.npz").unlink()
-        except FileNotFoundError:
-            pass
-        except OSError:  # e.g. Windows PermissionError: the DB commit already happened
-            log.warning("could not remove %s.npz", rid, exc_info=True)
-
 
 
 def delete(sid: int) -> None:
@@ -187,9 +178,9 @@ def delete(sid: int) -> None:
         )
         if active:
             raise Conflict(f"session {sid} has an active job")
-        run_ids = list(s.scalars(select(RunRow.id).where(RunRow.session_id == sid)))
+        names = list(s.scalars(select(RunRow.artifact).where(RunRow.session_id == sid)))
         s.execute(sa_delete(SessionRow).where(SessionRow.id == sid))
-    unlink_runs(run_ids)
+    runfiles.unlink(names)
 
 
 def clusters(sid: int) -> list[ClusterOut]:
@@ -241,7 +232,7 @@ def _round3(values) -> list:
 
 
 @functools.lru_cache(maxsize=8)
-def _graph(db_url: str, sid: int, run_id: int, edit_seq: int, created: str) -> GraphOut:
+def _graph(db_url: str, sid: int, run_id: int, edit_seq: int, artifact: str) -> GraphOut:
     """Columnar, text-free payload built from raw rows; cached until the run is edited."""
     a = AssignmentRow
     with session_scope() as s:
@@ -254,8 +245,7 @@ def _graph(db_url: str, sid: int, run_id: int, edit_seq: int, created: str) -> G
              .where(RequirementRow.session_id == sid).order_by(RequirementRow.ordinal))
         cols = list(zip(*s.execute(q).all(), strict=False)) or [()] * 7
         cols[4:7] = [_round3(c) for c in cols[4:7]]
-        from reqcluster.services.clustering import load_run_arrays  # (clustering imports sessions)
-        e = load_run_arrays(run_id).get("edges", np.zeros((0, 3)))
+        e = runfiles.load(artifact).get("edges", np.zeros((0, 3)))
         return GraphOut.model_construct(
             revision=run.revision, edit_seq=edit_seq,
             nodes=GraphNodes.model_construct(**dict(zip(
@@ -268,7 +258,7 @@ def _graph(db_url: str, sid: int, run_id: int, edit_seq: int, created: str) -> G
 def _graph_key(sid: int) -> tuple:
     with session_scope() as s:
         run = _current_run(s, sid)
-        return get_settings().database_url, sid, run.id, run.edit_seq, run.created_at.isoformat()
+        return get_settings().database_url, sid, run.id, run.edit_seq, run.artifact
 
 
 def graph(sid: int) -> GraphOut:

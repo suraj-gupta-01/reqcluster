@@ -1,8 +1,5 @@
 """Clustering job: embed, reduce, cluster, then persist one revision in a single transaction."""
-import contextlib
 import json
-import os
-import tempfile
 from dataclasses import asdict
 
 import numpy as np
@@ -29,7 +26,7 @@ from reqcluster.models import (
     SessionRow,
 )
 from reqcluster.services import enrichment
-from reqcluster.services.sessions import unlink_runs
+from reqcluster import runfiles
 
 KEEP_RUNS = 5
 WARD_MAX = 20000
@@ -189,7 +186,7 @@ def persist_run(sid, kind, params, req_ids, labels, probabilities, x10, xy, clus
     """Write one new revision (rows + npz + carried constraints), make it current, prune old
     runs. One transaction, so a crash can never leave a constrained run without its constraints."""
     n_noise = int((labels == -1).sum())
-    rid = None
+    name = None
     try:
         with session_scope() as s:
             revision = (s.scalar(select(func.max(RunRow.revision)).where(RunRow.session_id == sid))
@@ -225,38 +222,17 @@ def persist_run(sid, kind, params, req_ids, labels, probabilities, x10, xy, clus
                 if fids:
                     s.execute(update(FeedbackRow).where(FeedbackRow.id.in_(fids))
                               .values(run_id=rid))
-            _write_npz(rid, x10=x10, xy=xy, probabilities=probabilities,
-                       edges=np.asarray(edges, dtype=np.float64).reshape(-1, 3))
+            name = run.artifact = runfiles.write(
+                x10=x10, xy=xy, probabilities=probabilities,
+                edges=np.asarray(edges, dtype=np.float64).reshape(-1, 3))
             s.get(SessionRow, sid).current_run_id = rid
-            old = list(s.scalars(select(RunRow.id).where(RunRow.session_id == sid)
+            old = list(s.execute(select(RunRow.id, RunRow.artifact).where(RunRow.session_id == sid)
                                  .order_by(RunRow.revision.desc()).offset(KEEP_RUNS)))
             if old:
-                s.execute(delete(RunRow).where(RunRow.id.in_(old)))
+                s.execute(delete(RunRow).where(RunRow.id.in_([r[0] for r in old])))
     except BaseException:
-        if rid is not None:  # the npz was written for a run the DB rolled back
-            unlink_runs([rid])
+        if name is not None:  # the npz was written for a run the DB rolled back
+            runfiles.unlink([name])
         raise
-    unlink_runs(old)
+    runfiles.unlink([r[1] for r in old])
     return rid, revision
-
-
-def load_run_arrays(run_id: int) -> dict[str, np.ndarray]:
-    """Per-run arrays: x10, xy, probabilities, edges ([src_pk, dst_pk, weight] rows).
-
-    Read fully and closed at once (an open npz blocks deletion on Windows)."""
-    with np.load(get_settings().runs_dir / f"{run_id}.npz") as z:
-        return {k: z[k] for k in z.files}
-
-
-def _write_npz(run_id: int, **arrays) -> None:
-    d = get_settings().runs_dir
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            np.savez_compressed(f, **arrays)
-        os.replace(tmp, d / f"{run_id}.npz")
-    except BaseException:
-        with contextlib.suppress(OSError):  # Windows may refuse while the file is open
-            os.unlink(tmp)
-        raise

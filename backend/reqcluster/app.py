@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from reqcluster import db, embeddings, jobs, runtime
+from reqcluster import db, embeddings, jobs, runfiles, runtime
 from reqcluster.api import dependencies, enrichment, export, feedback, refinement
 from reqcluster.api import jobs as jobs_api
 from reqcluster.api import sessions as sessions_api
@@ -34,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runtime.configure_process(s)
             db.init_db()
             jobs.get_runner().sweep_on_startup()
+            runfiles.gc()
             runtime.warm_up(s)
             if s.embedding_backend != "mock":  # tests: compile lazily, no competing thread
                 runtime.warm_up_reducer(s.seed)

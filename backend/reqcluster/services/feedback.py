@@ -8,6 +8,7 @@ import numpy as np
 from pydantic import BaseModel
 from sqlalchemy import delete, insert, select
 
+from reqcluster import runfiles
 from reqcluster.config import get_settings
 from reqcluster.db import session_scope
 from reqcluster.domain import Job
@@ -27,7 +28,6 @@ from reqcluster.models import (
 from reqcluster.services.assignments import keep_labels, reassign
 from reqcluster.services.clustering import (
     ClusteringSummary,
-    load_run_arrays,
     next_cluster_id,
     persist_run,
     run_embeddings,
@@ -148,9 +148,8 @@ def submit(sid: int, requirement_id: int, new_cluster_id: int | None, comments: 
         s.flush()
         pks, _, labels = _ordered(s, run.id, sid)
         added = 0
-        npz = get_settings().runs_dir / f"{run.id}.npz"
-        if npz.exists():
-            x10 = load_run_arrays(run.id)["x10"]
+        if run.artifact and (get_settings().runs_dir / run.artifact).exists():
+            x10 = runfiles.load(run.artifact)["x10"]
             must, cannot = C.from_correction(labels, pks.index(requirement_id), new, old, X=x10)
             want = {(min(pks[i], pks[j]), max(pks[i], pks[j]), kind)
                     for kind, pairs in (("must", must), ("cannot", cannot)) for i, j in pairs}
@@ -258,7 +257,7 @@ def recluster(sid: int) -> Job:
 def _recluster(ctx: JobContext, sid: int) -> ReclusterSummary:
     with session_scope() as s:
         run = _current_run(s, sid)
-        rid, params = run.id, dict(run.params)
+        rid, params, artifact = run.id, dict(run.params), run.artifact
         pks, texts, labels = _ordered(s, rid, sid)
         old_labels = dict(s.execute(select(ClusterRow.cluster_id, ClusterRow.label)
                                     .where(ClusterRow.run_id == rid)).all())
@@ -268,7 +267,7 @@ def _recluster(ctx: JobContext, sid: int) -> ReclusterSummary:
         active = [(r.a_id, r.b_id, r.kind) for r in _active(s, rid)]
         db_probs = dict(s.execute(select(AssignmentRow.requirement_id, AssignmentRow.probability)
                                   .where(AssignmentRow.run_id == rid)).all())
-    npz = load_run_arrays(rid)
+    npz = runfiles.load(artifact)
     x10, xy = npz["x10"], npz["xy"]
     probs = np.array([1.0 if db_probs[pk] is None else db_probs[pk] for pk in pks])
     pos = {pk: i for i, pk in enumerate(pks)}

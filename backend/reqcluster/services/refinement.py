@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import insert, select, update
 
 from reqcluster import embeddings
+from reqcluster import runfiles
 from reqcluster.config import get_settings
 from reqcluster.db import session_scope
 from reqcluster.domain import SafeText, Job, ProviderName
@@ -23,7 +24,7 @@ from reqcluster.models import (
     SuggestionRow,
 )
 from reqcluster.services.assignments import reassign
-from reqcluster.services.clustering import load_run_arrays, next_cluster_id, run_embeddings
+from reqcluster.services.clustering import next_cluster_id, run_embeddings
 from reqcluster.services.sessions import _current_run
 
 
@@ -86,7 +87,7 @@ def _run(ctx: JobContext, sid: int, p: SuggestParams) -> SuggestSummary:
     seed = get_settings().seed
     with session_scope() as s:
         run = _current_run(s, sid)
-        rid, edit_seq = run.id, run.edit_seq
+        rid, edit_seq, artifact = run.id, run.edit_seq, run.artifact
         rows = s.execute(select(RequirementRow.id, RequirementRow.text, AssignmentRow.cluster_id)
                          .join(AssignmentRow, AssignmentRow.requirement_id == RequirementRow.id)
                          .where(AssignmentRow.run_id == rid)
@@ -98,7 +99,7 @@ def _run(ctx: JobContext, sid: int, p: SuggestParams) -> SuggestSummary:
     ctx.progress(0.1, "embedding")
     warnings: list[str] = []
     emb = run_embeddings(sid, run, warnings)
-    x10 = load_run_arrays(rid)["x10"]
+    x10 = runfiles.load(artifact)["x10"]
     ctx.check_cancel()
     merges = refine.suggest_merges(emb, x10, labels, p.top_n_merges,
                                   p.sim_threshold if p.sim_threshold is not None
