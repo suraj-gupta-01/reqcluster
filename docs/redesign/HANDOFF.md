@@ -1,51 +1,128 @@
-# Handoff (2026-11-24)
+# Handoff (2026-11-24, late night)
 
-Read this first when resuming. The branch is `overhaul`; it is pushed to `origin/overhaul`. Then read `docs/redesign/README.md` (status) and `docs/system-test-and-debug.md` (the latest external review with experiments).
+Read this first when resuming. Branch `overhaul`. Everything up to `b508e02` is pushed to `origin/overhaul`; every later commit is **local only**. Push only when the user says so.
+
+**First step when resuming:** run `git status` and `git log --oneline -12`.
+- If `backend/reqcluster/runfiles.py` exists uncommitted, S2 (below) was in progress when the chat ended. Finish it and verify it before anything else: `uv run pytest -q` and `uv run pytest -q -m "acceptance or hardening"`.
+- Ignore uncommitted changes in `docs/redesign/findings/exp/llm_variants.py` and `eval/drift.json` (experiment edits and an eval log). `eval/drift.json` is committed only together with a baseline refresh, which needs the user's OK.
 
 ## Rules the user set
-- Root-cause fixes only. Never a workaround. Every bug fix ships with a test that failed before the fix.
-- Commits have **no** `Co-Authored-By` trailer. Push only to `overhaul`, and only when the user asks. Open no PR unless asked.
-- Keep UMAP. Do not swap the reducer.
-- Never touch the user's own `pg` Postgres container.
-- Agent routing per `CLAUDE.md`, **actually used**: scout (haiku), builder (sonnet), architect (opus). Builder specs carry a token budget (pipe output through `tail`/grep, no full-file reads, no exploration).
-- If a question to the user goes unanswered for about a minute, take the recommended option and continue.
+- Root-cause fixes only. Every bug fix ships with a test that failed before the fix. Check this yourself by stashing only the fixed files: `git stash push -- <files>`, then pop at once. Never use a bare `git stash`, because parallel builders share the tree.
+- Think first and review before running anything long. The user explicitly asked: "fix first, then continue" and "do a review before running".
+- Commits have **no** `Co-Authored-By` trailer. Push only to `overhaul`, and only when asked. Open no PR unless asked.
+- Keep UMAP. Never touch the user's own `pg` Postgres container.
+- **Do not change how LLM enrichment works** (path 2). Correctness fixes around it are fine: UI counts, cache keys.
+- The user has no server or VPS. Everything, including the LLM, must run locally: a 4 GB RTX 2050 laptop, Windows and Linux.
+- Use agent routing per `CLAUDE.md`: scout (haiku), builder (sonnet), architect (opus). Builder specs carry a token budget (`tail`/grep, no full-file reads). Parallel builders only on disjoint files.
+- If a question to the user goes unanswered for about a minute, take the recommended option.
+- Goals: low latency, high speed, high accuracy, best answers, sound architecture. The user wants ARI near .95, but that is impossible on ambiguous-label sets (see the ceilings below). Say so plainly, with numbers.
 
-## State (2026-11-24, evening)
-Everything up to `b508e02` is pushed to `origin/overhaul`. Later commits are local only.
+## The three clustering paths
+1. **Pure pipeline** (default, no LLM): MiniLM on CPU or gte on GPU, then UMAP 10-D, HDBSCAN, 5-seed co-association consensus and rescue for 20-2000 rows.
+   - Boilerplate sentences (masked repeats in >= 20% of rows) are stripped before embedding. Exact duplicates are clustered once and the labels copied back.
+   - The default settings are the best found (`param_sweep.py`).
+2. **Pipeline + LLM enrichment** (`embedding_mode` enriched/hybrid): unchanged at the user's request. It scores below path 1 (.423/.458 vs .515), because the LLM paraphrases.
+3. **LLM topics** (`clusterer="llm"`, opt-in): `discover` (topics from up to 200 rows), then `classify` (200 farthest-point rows, 20 per call), then `propagate` (logistic regression).
+   - Better on small ambiguous sets (aerospace .71 vs .56, sample .72 vs .52, uav_phase2 1.0 vs .91).
+   - Worse on sets with many groups (adversarial .15 vs .32, multidomain .28 vs .70), because the LLM always picks a few broad topics.
 
-Three clustering paths:
-1. **Pure pipeline** (default): embeddings, UMAP, HDBSCAN, 5-seed consensus for 20-2000 rows. Templated boilerplate sentences are stripped before embedding, and exact duplicates are clustered once (`22ad869`; uav_fms_stress_600 ARI .37 -> .92).
-2. **Pipeline + LLM enrichment** (`embedding_mode` enriched/hybrid): unchanged by user request. Scores below path 1 (mean ARI .423/.458 vs .515), because the LLM mostly paraphrases.
-3. **LLM topics** (`clusterer="llm"`, opt-in, `b508e02`, `ca15cf8`): the LLM proposes topics from up to 200 rows and classifies 200 spread-sampled rows. A logistic regression on the embeddings labels the rest and any rows the LLM missed. Better than path 1 on small sets with ambiguous themes (sample .72 vs .52, aerospace .71 vs .56, uav_phase2 1.0 vs .91). Worse on sets with many groups (adversarial .15 vs .32, multidomain .28 vs .70).
+LLM plumbing:
+- **Provider:** `auto` is the default, meaning local Ollama when it has the model, else mock (`GET /api/llm`).
+- **Ollama calls:** `num_ctx` is sized to the prompt and `num_predict` is capped. Responses are streamed, so the timeout is an idle timeout.
+- **Taxonomy output:** schema-bounded (2-40 topics). A `num_predict` cut-off is not retried, because requests are deterministic at temperature 0.
 
-LLM plumbing: the `auto` provider is the default and uses local Ollama when it has the model, else mock (`239f14f`, `GET /api/llm`). Ollama requests size `num_ctx` to the prompt and cap `num_predict` (`52ad6db`). Responses are streamed, so the timeout is an idle timeout (`2acc6d9`).
+## Commits this session (local unless noted)
+- **Pushed:** `805a54c` … `b508e02`. Constraint supersede, eval gates, Ward membership, consensus clustering, LLM topics.
+- **`22ad869`:** boilerplate strip and dedup. Note: the app did not actually use the strip until `ccab298`.
+- **`239f14f` auto provider; `ca15cf8` LLM topics sample-and-propagate (no 1000-row cap).**
+- **`52ad6db` num_ctx/num_predict; `2acc6d9` streaming.**
+- **`eb61e5a`:** bounded taxonomy, no retry on cut-off.
+- **`65f7501`:** HANDOFF and experiments.
+- **`a740f43` (audit fixes, ML):**
+  - rescue radius is the 10th percentile of member similarity;
+  - BERTopic c-TF-IDF idf;
+  - noise-inclusive ARI/NMI/purity (old values kept as `*_clustered`);
+  - strip threshold 20%;
+  - an LLM single topic fills every row;
+  - prompt wording back to "4 to 20".
+- **`ccab298` (audit fixes, services):**
+  - the run and recluster now embed the same text;
+  - recluster recomputes probabilities;
+  - silhouette is computed on unique rows;
+  - no reuse of retired cluster ids, including id 0;
+  - edits keep cluster/topic labels;
+  - enrichment and dependency-explanation caches are keyed by LLM model.
+- **`1502a33`:**
+  - ingest keeps and preserves rows (one-column CSV, commas, `<UserName>`, quotes, UTF-16, drop warnings);
+  - exports carry the attribute columns;
+  - PDF uses a Unicode font;
+  - the feedback export downloads correctly;
+  - pages remount on a new revision;
+  - the enrichment page counts only usable rows.
+- **`2282e38`:** in-repo schema migrations (`schema_version`, migration 1 adds `runs.artifact` and `runs.provenance`); Unicode `lower()` on SQLite.
 
-Rejected this session, with scripts in `docs/redesign/findings/exp/`:
-- instruction-tuned Qwen3 embedder (`qwen3i_prod.py`): mean .502 vs .531;
-- corpus typo repair (`typo_fix.py`);
-- propagating feedback corrections to neighbours (`feedback_sim.py`): precision .07-.47;
-- UMAP/HDBSCAN settings (`param_sweep.py`): no setting beats the defaults with both embedders.
+Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Acceptance and hardening (175) were last run at `22ad869`, so re-run them.
 
-Supervised ceilings (`ceiling_features.py`): aerospace, bit_control, sample and promise top out at ARI .4-.7, because their gold labels are ambiguous.
+## In progress / next, in order
+1. **S2, run files** (a builder was running when the chat ended):
+   - A new module `backend/reqcluster/runfiles.py` stores each run under a uuid file name in `runs.artifact` (write before commit, `os.replace`).
+   - `sessions.delete` unlinks only the names it read in the same transaction.
+   - A startup `gc()` removes unreferenced `*.npz` and `*.tmp` files.
+   - All readers use `runfiles.load(run.artifact)`.
+   - Fixes a demonstrated bug: deleting session A deleted session B's file, because SQLite reuses ids.
+2. **S3, edits checked inside the write transaction:**
+   - Add `claim_session(s, run)` in `services/assignments.py`, called first in `reassign` and in `feedback.review`. It locks the session row, verifies `current_run_id == run.id` (raising `Stale` if not), and refuses if a cluster/recluster job is queued or running (`Conflict`).
+   - Remove `feedback._check_idle`.
+   - Tests: an edit racing a job start gives Conflict; one racing a finished job gives Stale.
+3. **S4, provenance:**
+   - Add `texts.TEXT_VERSION = "1"`, plus `TAXONOMY_PROMPT_VERSION` and `CLASSIFY_PROMPT_VERSION` constants in `llm/topics.py`.
+   - Add `clustering.current_provenance()`: embedding model, revision, device and backend; text version; package version; library versions; and the LLM provider, model and prompts for `llm` runs.
+   - Store it in `runs.provenance`.
+   - `run_embeddings` warns when the revision or text version differs.
+4. **Re-measure end to end in the real app path** (`audit_check.py`, `prod_check.py`), because `ccab298` changed what base mode embeds. Then run the eval fast suite: `CUDA_VISIBLE_DEVICES="" uv run python -m eval run --model real --suite fast`. Refreshing the baselines needs the user's OK.
+5. **Fast local LLM on 4 GB** (research done):
+   - Start Ollama with `OLLAMA_FLASH_ATTENTION=1` and `OLLAMA_KV_CACHE_TYPE=q8_0`. This halves the KV cache; `scripts/dev.py` starts Ollama.
+   - Shrink the taxonomy context.
+   - Compare `qwen3.5:4b` (today 35% of layers on CPU, ~3 tok/s, 60-75 s per call) with `qwen3.5:2b`: layers on GPU, s/call, ARI on the 6 cached sets.
+   - Adopt the fastest setup within .02 ARI.
+6. **V6, LLM-guided UMAP**, for path 3. This is the best design found:
+   - Offline result (`combine_llm.py`, 6 sets x 5 seeds, cached LLM labels): mean ARI .675 vs pipeline .556 vs LLM-only .627. Aerospace .774, sample .836, worst set −.016 (uav_phase2).
+   - Mechanism: `umap.UMAP(...).fit_transform(U, y=L_u)` with `target_weight=0.2` in each consensus seed run, then the production consensus.
+   - **Risk:** with random LLM labels aerospace fell from .557 to .156. Add a safeguard before shipping: keep an LLM label only where most of its kNN neighbours share it (others get y=-1), and skip guidance when ARI(L, pipeline) is very low.
+   - Then run the holdout with `docs/redesign/findings/exp/combine_holdout.py` (multidomain, promise, dependency_gold, uav_fms_2k; real LLM calls, about 1 h). It is tested and works; a dry run passed.
+   - **Adopt only if,** over all 10 sets, mean ARI rises by at least .02 and no set drops more than .03. Then ship it as the `clusterer="llm"` implementation: `pipeline.run(..., prior=...)` replaces `relabel`.
+7. **Known open bugs:**
+   - Heavily duplicated topics with fewer than `mcs` distinct texts merge into another cluster. There is a strict xfail test in `tests/unit/test_pipeline.py`. The "keep min_samples copies" fix dropped stress_600 from .92 to .33, so it needs a different design.
+   - The PDF has no CJK glyphs (DejaVu has none): look for Noto CJK on the system.
+   - The architecture limit is one process per database (job sweep). Document it.
+8. **Backlog:**
+   - a browser click-through of LLM topics and the new UI states;
+   - the PDF 25-per-cluster cap (by design: "... and N more");
+   - report finding #12 (by design).
 
-Tests: unit+api 402, acceptance+hardening 175 (at `22ad869`), all pass; ruff clean.
-
-## Open work (priority order)
-1. **Accuracy, next levers** (test on all labelled sets and several seeds, never tuned on one):
-   - ~~Target cluster count `k`~~ tested 2026-11-24, **rejected**: Ward on x10 cut at the true k gives mean ARI gte .383 -> .413, MiniLM .374 -> .382, but wins only 10/16 model x set pairs (stress_600 .568 -> .459), and that is with an oracle k. Average-linkage on co-association collapses (ARI 0 on 2 sets). Ward on full embeddings is .93 on stress_600 but .735 vs .88 on the large sets. Data: `var/cache/gate/small_accuracy_k*.jsonl`.
-   - ~~gte on CPU~~ **rejected**: 7.9 texts/s vs MiniLM 77 on CPU for +.009 mean ARI. MiniLM stays the CPU default.
-   - ~~Enriched/hybrid text via the LLM~~ tested 2026-11-24, **rejected**: qwen3.5:4b (Ollama), MiniLM, seeds 0-9 on aerospace, bit_control, sample, uav_fms_phase2_audit. Mean ARI base .515, enriched .423, hybrid .458; enriched loses on all 4 sets and doubles noise. Hybrid gains only on bit_control (+.014) and uav_phase2 (+.021), within seed spread. The LLM output is mostly paraphrase (length x1.31) and costs ~15 s per requirement. Script: `docs/redesign/findings/exp/enriched_accuracy.py` (LLM cache `var/cache/gate/enriched_<name>.json`).
-   - Eval baselines are still the pre-consensus values. Re-baseline only when the user agrees.
-   - **LLM topics, open:** the taxonomy prompt still caps at "4 to 20" topics. The variants experiment `llm_variants.py` (base / khint = about K pipeline clusters / consol / q2b / nocap) is partial in `var/cache/gate/llm_variants.jsonl`. consol loses on 3 of 4 small sets. khint on multidomain took over 20 min, cause under investigation.
-2. **Report findings still open:** #4 (the PDF caps listings at 25; CSV is complete), #12 (active learning ranks by margin: intended), architecture items 1-9 (provenance snapshot, artifact freshness, single-process job runner, separate SQL/npz lifecycles, no schema migration).
-3. ~~**Frontend:** browser click-through of the action buttons~~ done 2026-11-24 (puppeteer): accept/reject suggestion, move requirement, export download, feedback, recluster all pass with no console or API errors. A stale suggestion disables both Accept and Reject; that is by design (the backend returns 409 Stale, an API test covers it).
+## Key evidence (do not re-derive)
+- **Supervised ceilings (`ceiling_features.py`, 5-fold logistic regression):** aerospace .54-.60, bit_control .34-.40, sample .63-.69, promise .67-.71, adversarial .72-.77, multidomain .78-.83. The uav sets, stress_600 and dependency_gold are about 1.0.
+- **Error analysis (`docs/redesign/findings/error_analysis.md`):**
+  - Remaining errors are mostly debatable gold labels: e.g. "safe mode after watchdog timeouts" is labelled Control, and "TLS 1.3" is labelled Communication.
+  - Granularity mismatches are dependency_gold (25 clusters vs 5 gold groups) and promise (24 vs 12).
+- **Rejected, with scripts in `docs/redesign/findings/exp/`:**
+  - target-k; gte on CPU; enriched text; the instruction-tuned Qwen3 embedder (`qwen3i_prod.py`: .502 vs .531); typo repair;
+  - feedback propagation (precision .07-.47); UMAP/HDBSCAN parameter sweep;
+  - LLM prompt variants (`llm_variants.py`: "4 to 40" .480, "about K" .463, 3-list merge worse, vs "4 to 20" .506);
+  - ClusterLLM-style cut (V7) and boundary correction (V8) with proxy judges.
+- **Literature checked:** ClusterLLM, Viswanathan et al. 2024 (keyphrases, constraints, boundary correction), TnT-LLM, k-LLMmeans. No published unsupervised ARI exists for PROMISE NFR; even its human annotators reached only κ .62.
+- **Notes:**
+  - The headroom proxy compresses tool output (it drops stopwords). Do not mistake that for data damage.
+  - `pkill -f <pattern>` kills your own shell when the pattern is in the command line. Kill by PID.
 
 ## Environment notes
-- **Headroom** token-saving proxy, v0.43.1 (`uv tool`), runs as the systemd user service `headroom.service` on `127.0.0.1:8787`, with telemetry off.
-  - Claude Code routes through it via `~/.claude/settings.json`, which sets `ANTHROPIC_BASE_URL=http://127.0.0.1:8787` and `ENABLE_TOOL_SEARCH=true`.
-  - Check it with `headroom doctor`.
-  - Remote Control (`/rc`) is unavailable while routed.
-  - To undo, remove those two env keys.
-- Docker bridge networking on this host is broken (likely ufw). Build and run with `--network host`.
-- The system clock was fixed with `timedatectl set-local-rtc 1`. NTP still does not sync.
-- UI check script: puppeteer-core, plus the Chrome binary at `~/.cache/ms-playwright/chromium_headless_shell-1248/`. Start the app with `REQCLUSTER_HOME=<tmp> REQCLUSTER_EMBEDDING_DEVICE=cpu uv run python scripts/dev.py --no-browser`.
+- **Headroom token-saving proxy** v0.43.1: systemd user service `headroom.service` on `127.0.0.1:8787`, telemetry off.
+  - `~/.claude/settings.json` sets `ANTHROPIC_BASE_URL=http://127.0.0.1:8787` and `ENABLE_TOOL_SEARCH=true`. Check it with `headroom doctor`.
+  - `/rc` is unavailable while routed through it. To undo, remove those two env keys.
+- **Ollama:** models `qwen3.5:4b` (default), `qwen3.5:2b`, `gemma4:e4b`. Start with `ollama serve`. `ollama ps` shows the CPU/GPU split.
+- **Docker** bridge networking is broken on this host (likely ufw). Use `--network host`.
+- **UI checks:** puppeteer-core plus the Chrome binary at `~/.cache/ms-playwright/chromium_headless_shell-1248/`. Start the app with `REQCLUSTER_HOME=<tmp> REQCLUSTER_EMBEDDING_DEVICE=cpu uv run python scripts/dev.py --no-browser`.
+- **Experiment caches** are in `var/cache/gate/`:
+  - embeddings: `emb_<model>_prod_<ds>_*.npy`;
+  - LLM labels: `llm_topics/`;
+  - result jsonl files per experiment.
