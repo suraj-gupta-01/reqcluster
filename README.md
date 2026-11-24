@@ -133,11 +133,11 @@ The backend image is 2.44 GB and runs fully offline. It bakes MiniLM; for a GPU 
 
 ```bash
 ollama pull qwen3.5:4b
-export REQCLUSTER_LLM_PROVIDER=local     # model: REQCLUSTER_LOCAL_LLM_MODEL=qwen3.5:4b
+export REQCLUSTER_LLM_PROVIDER=local     # optional: auto already uses Ollama when it has the model
 uv run python scripts/llm_smoke.py --help
 ```
 
-Default provider is `mock` (deterministic, no network).
+Default provider is `auto`: local Ollama when it serves the configured model, else `mock` (deterministic, no network). `GET /api/llm` shows which one is active.
 
 ## Configuration
 
@@ -149,14 +149,14 @@ Read from the environment and `.env`; real env vars win. All variables with comm
 | `DATABASE_URL` | SQLite in HOME | Set `postgresql://...` for Postgres |
 | `REQCLUSTER_API_KEY` | empty | Non-empty requires header `X-API-Key` |
 | `CORS_ORIGINS` | localhost 5173, 3000 | Comma-separated |
-| `REQCLUSTER_JOB_WORKERS` | 1 | Job threads (0 = inline) |
+| `REQCLUSTER_JOB_WORKERS` | 1 | Job threads (0 = inline). Run one backend process per database: on startup each process marks every queued/running job as failed |
 | `REQCLUSTER_SEED` | 42 | UMAP/HDBSCAN seed |
 | `REQCLUSTER_EMBEDDING_MODEL` | `auto` | gte-modernbert on NVIDIA GPU, MiniLM on CPU, or a pinned model |
 | `REQCLUSTER_EMBEDDING_DEVICE` | `auto` | `auto`, `cpu`, `cuda`. Pin `cpu` for reproducible clusters |
 | `REQCLUSTER_EMBEDDING_BACKEND` | `torch` | `torch` or `mock` |
 | `REQCLUSTER_EMBEDDING_REVISION` | main | Hugging Face branch, tag or commit of the model; a commit hash pins the weights (also keys the embedding cache) |
 | `REQCLUSTER_MAX_UPLOAD_MB` / `_MAX_ROWS` | 25 / 50000 | Upload caps |
-| `REQCLUSTER_LLM_PROVIDER` | `mock` | `mock`, `openai`, `local` |
+| `REQCLUSTER_LLM_PROVIDER` | `auto` | `auto` (Ollama if up, else mock), `mock`, `openai`, `local` |
 | `REQCLUSTER_LLM_BASE_URL`, `_API_KEY`, `_MODEL` | empty | OpenAI-compatible provider |
 | `REQCLUSTER_LOCAL_LLM_URL` / `_MODEL` | `http://localhost:11434` / `qwen3.5:4b` | Ollama |
 | `REQCLUSTER_LOCAL_LLM_CONCURRENCY` | 1 | Ollama serves one request at a time |
