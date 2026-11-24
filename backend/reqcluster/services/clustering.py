@@ -1,4 +1,5 @@
 """Clustering job: embed, reduce, cluster, then persist one revision in a single transaction."""
+import importlib.metadata as md
 import json
 from dataclasses import asdict
 
@@ -27,6 +28,7 @@ from reqcluster.models import (
 )
 from reqcluster.services import enrichment
 from reqcluster import runfiles
+from reqcluster.texts import TEXT_VERSION
 
 KEEP_RUNS = 5
 WARD_MAX = 20000
@@ -63,6 +65,24 @@ def start(sid: int, params: ClusteringParams) -> Job:
                                params.model_dump())
 
 
+def current_provenance(llm: dict | None = None) -> dict:
+    """What produces a run's results: embedder, text builder, code and library versions."""
+    emb = embeddings.get_embedder()
+
+    def ver(pkg):
+        try:
+            return md.version(pkg)
+        except md.PackageNotFoundError:
+            return None
+    libs = {p: v for p in ("numpy", "scikit-learn", "umap-learn", "hdbscan", "sentence-transformers",
+                           "torch") if (v := ver(p))}
+    return {"embedding": {"model": emb.name, "revision": getattr(emb, "revision", None),
+                          "device": getattr(emb, "device", None),
+                          "backend": type(emb).__name__},
+            "text_version": TEXT_VERSION, "code": ver("reqcluster") or "unknown",
+            "libs": libs, "llm": llm}
+
+
 def run_embeddings(sid: int, run: RunRow, warnings: list[str] | None = None) -> np.ndarray:
     """Embeddings of the run's requirements (ordinal order) in the space it was clustered in."""
     mode = (run.params or {}).get("embedding_mode", "base")
@@ -76,6 +96,16 @@ def run_embeddings(sid: int, run: RunRow, warnings: list[str] | None = None) -> 
     if warnings is not None and used and used != embeddings.get_embedder().name:
         warnings.append(f"Run was clustered with {used}; the current embedding model is "
                         f"{embeddings.get_embedder().name}. Similarities may not match the run.")
+    prov = run.provenance or {}
+    if warnings is not None and prov:
+        cur = current_provenance()
+        if prov.get("text_version") != cur["text_version"]:
+            warnings.append("Run was clustered with a different text preparation version; "
+                            "similarities may not match the run.")
+        old_rev = (prov.get("embedding") or {}).get("revision")
+        if old_rev and old_rev != cur["embedding"]["revision"]:
+            warnings.append(f"Run was clustered with embedding revision {old_rev}; the current "
+                            f"revision is {cur['embedding']['revision']}. Similarities may not match the run.")
     return embeddings.embed(texts)
 
 
@@ -117,10 +147,17 @@ def _run(ctx: JobContext, sid: int, params: ClusteringParams) -> ClusteringSumma
 
     edges = [[req_ids[i], req_ids[j], float(w)] for i, j, w in res.edges]
     reports = _reports(ctx, sid, params, texts, emb, res, seed, settings.threads)
+    llm = None
+    if use_llm:
+        prov = effective_provider(settings)
+        llm = {"provider": prov, "model": settings.local_llm_model if prov == "local" else settings.llm_model,
+               "prompts": {"taxonomy": topics_mod.TAXONOMY_PROMPT_VERSION,
+                           "classify": topics_mod.CLASSIFY_PROMPT_VERSION}}
     rid, revision = persist_run(sid, "cluster",
                                 {**params.model_dump(), "seed": seed, "embedding_model": embeddings.get_embedder().name}, req_ids, res.labels,
                                 res.probabilities, res.x10, res.xy, res.clusters, edges, m,
-                                res.warnings, res.durations, reports=reports)
+                                res.warnings, res.durations, reports=reports,
+                                provenance=current_provenance(llm))
     return ClusteringSummary(run_id=rid, revision=revision, n_clusters=len(res.clusters),
                              noise_count=int((res.labels == -1).sum()), warnings=res.warnings,
                              durations=res.durations, metrics=m)
@@ -182,7 +219,8 @@ def _reports(ctx, sid, params, texts, emb, res, seed, threads) -> dict:
 
 
 def persist_run(sid, kind, params, req_ids, labels, probabilities, x10, xy, clusters, edges,
-                metrics, warnings, durations, constraints=(), reports=None) -> tuple[int, int]:
+                metrics, warnings, durations, constraints=(), reports=None,
+                provenance: dict | None = None) -> tuple[int, int]:
     """Write one new revision (rows + npz + carried constraints), make it current, prune old
     runs. One transaction, so a crash can never leave a constrained run without its constraints."""
     n_noise = int((labels == -1).sum())
@@ -198,7 +236,7 @@ def persist_run(sid, kind, params, req_ids, labels, probabilities, x10, xy, clus
                 prev_max = -1 if prev is None else prev  # not `or -1`: id 0 is a valid max
             run = RunRow(session_id=sid, revision=revision, kind=kind, params=params,
                          metrics=metrics, warnings=warnings, durations=durations,
-                         reports=reports or {}, n_clusters=len(clusters), noise_count=n_noise,
+                         reports=reports or {}, provenance=provenance or current_provenance(), n_clusters=len(clusters), noise_count=n_noise,
                          max_cluster_id=max(prev_max, int(labels.max()) if len(labels) else -1))
             s.add(run)
             s.flush()

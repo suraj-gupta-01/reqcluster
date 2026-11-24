@@ -5,6 +5,7 @@ import unicodedata
 from collections.abc import Sequence
 
 MAX_TEXT_CHARS = 12_000
+TEXT_VERSION = "1"  # bump when build_texts/strip_boilerplate output changes
 
 
 def _normalize_text(text: object) -> str:

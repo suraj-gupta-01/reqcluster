@@ -232,3 +232,18 @@ def test_metrics_ignore_duplicate_rows():
     ma = clustering.start(a, ClusteringParams()).result["metrics"]
     mb = clustering.start(b, ClusteringParams()).result["metrics"]
     assert ma["silhouette"] == pytest.approx(mb["silhouette"], abs=1e-6)
+
+
+def test_run_records_provenance_and_warns_on_text_version_change(monkeypatch):
+    sid = make()
+    clustering.start(sid, ClusteringParams())
+    with session_scope() as s:
+        run = s.scalar(select(RunRow).where(RunRow.session_id == sid))
+        assert run.provenance["text_version"] == clustering.TEXT_VERSION
+        assert run.provenance["embedding"]["model"]
+        w: list[str] = []
+        clustering.run_embeddings(sid, run, w)
+        assert not w
+        monkeypatch.setattr(clustering, "TEXT_VERSION", "2")
+        clustering.run_embeddings(sid, run, w)
+    assert any("text preparation" in m for m in w)

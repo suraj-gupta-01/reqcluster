@@ -35,11 +35,15 @@ class Assignments(BaseModel):
     assignments: list[Assignment]
 
 
+TAXONOMY_PROMPT_VERSION = "3"
+CLASSIFY_PROMPT_VERSION = "1"
+
+
 def discover(gateway, texts, provider=None, sample=200, seed=0) -> list[Topic] | None:
     idx = list(range(len(texts)))
     if len(idx) > sample:
         idx = sorted(random.Random(seed).sample(idx, sample))
-    prompt = Prompt("topics_taxonomy", "3", TAXONOMY_SYSTEM,
+    prompt = Prompt("topics_taxonomy", TAXONOMY_PROMPT_VERSION, TAXONOMY_SYSTEM,
                     {"requirements": [f"{j + 1}. {texts[i]}" for j, i in enumerate(idx)]},
                     output_model=Taxonomy)
     res = gateway.complete(prompt, lambda: Taxonomy.model_construct(topics=[]), provider)
@@ -57,7 +61,7 @@ def discover(gateway, texts, provider=None, sample=200, seed=0) -> list[Topic] |
 def classify(gateway, texts, topics, provider=None, batch=20, progress=None) -> np.ndarray:
     tl = [f"{j + 1}. {t.name}: {t.description}" for j, t in enumerate(topics)]
     starts = list(range(0, len(texts), batch))
-    prompts = [Prompt("topics_classify", "1", CLASSIFY_SYSTEM,
+    prompts = [Prompt("topics_classify", CLASSIFY_PROMPT_VERSION, CLASSIFY_SYSTEM,
                       {"topics": tl, "requirements": [f"{k + 1}. {t}" for k, t in
                                                       enumerate(texts[b:b + batch])]},
                       output_model=Assignments) for b in starts]
