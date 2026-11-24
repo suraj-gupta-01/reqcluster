@@ -10,15 +10,25 @@ Read this first when resuming. The branch is `overhaul`; it is pushed to `origin
 - Agent routing per `CLAUDE.md`, **actually used**: scout (haiku), builder (sonnet), architect (opus). Builder specs carry a token budget (pipe output through `tail`/grep, no full-file reads, no exploration).
 - If a question to the user goes unanswered for about a minute, take the recommended option and continue.
 
-## State (2026-11-24)
-Local commits on `overhaul`, **not pushed**:
-- `805a54c` A later human edit supersedes older constraints it contradicts. Moving two items out of one cluster stored cannot(a,b) and then must(a,b), and recluster failed. Constraints are active only while the placement agrees with them. Also adds `tests/api/test_workflows.py`: chained workflows cross-checking requirements, clusters, detail, graph, metrics, session and CSV after every step, including the 0- and 1-cluster states.
-- `47f081e` Eval gates `accuracy_noise_inclusive_pct` on every labelled fast dataset (finding #3). `data/sample_requirements.csv` had 2 rows with unquoted commas; a test now checks every data CSV.
-- `9e59610` Ward membership is a centroid silhouette, not a 1.0 placeholder.
-- `fcc1fed` For 20-2000 rows (hdbscan): consensus of 5 UMAP seeds plus radius rescue. On 8 labelled sets x 10 seeds, mean ARI MiniLM .311 -> .374, gte .348 -> .383, noise ~12% -> ~4%. The eval fast suite passes; noise-inclusive accuracy bit_control 43 -> 49, aerospace 58 -> 70, multidomain 74 -> 81. Experiment: `docs/redesign/findings/exp/small_accuracy.py` (caches in `var/cache/gate/`).
-- Tests: unit+api 375, acceptance+hardening 175, eval 15, all pass; ruff clean.
+## State (2026-11-24, evening)
+Everything up to `b508e02` is pushed to `origin/overhaul`. Later commits are local only.
 
-Why the ARI ceiling differs per set: `promise` labels are requirement *types* and `dependency_gold` labels are dependency *roles*. Topic clustering cannot match those, so low ARI there is expected. `bit_control`'s 8 groups overlap in theme.
+Three clustering paths:
+1. **Pure pipeline** (default): embeddings, UMAP, HDBSCAN, 5-seed consensus for 20-2000 rows. Templated boilerplate sentences are stripped before embedding, and exact duplicates are clustered once (`22ad869`; uav_fms_stress_600 ARI .37 -> .92).
+2. **Pipeline + LLM enrichment** (`embedding_mode` enriched/hybrid): unchanged by user request. Scores below path 1 (mean ARI .423/.458 vs .515), because the LLM mostly paraphrases.
+3. **LLM topics** (`clusterer="llm"`, opt-in, `b508e02`, `ca15cf8`): the LLM proposes topics from up to 200 rows and classifies 200 spread-sampled rows. A logistic regression on the embeddings labels the rest and any rows the LLM missed. Better than path 1 on small sets with ambiguous themes (sample .72 vs .52, aerospace .71 vs .56, uav_phase2 1.0 vs .91). Worse on sets with many groups (adversarial .15 vs .32, multidomain .28 vs .70).
+
+LLM plumbing: the `auto` provider is the default and uses local Ollama when it has the model, else mock (`239f14f`, `GET /api/llm`). Ollama requests size `num_ctx` to the prompt and cap `num_predict` (`52ad6db`). Responses are streamed, so the timeout is an idle timeout (`2acc6d9`).
+
+Rejected this session, with scripts in `docs/redesign/findings/exp/`:
+- instruction-tuned Qwen3 embedder (`qwen3i_prod.py`): mean .502 vs .531;
+- corpus typo repair (`typo_fix.py`);
+- propagating feedback corrections to neighbours (`feedback_sim.py`): precision .07-.47;
+- UMAP/HDBSCAN settings (`param_sweep.py`): no setting beats the defaults with both embedders.
+
+Supervised ceilings (`ceiling_features.py`): aerospace, bit_control, sample and promise top out at ARI .4-.7, because their gold labels are ambiguous.
+
+Tests: unit+api 402, acceptance+hardening 175 (at `22ad869`), all pass; ruff clean.
 
 ## Open work (priority order)
 1. **Accuracy, next levers** (test on all labelled sets and several seeds, never tuned on one):
@@ -26,6 +36,7 @@ Why the ARI ceiling differs per set: `promise` labels are requirement *types* an
    - ~~gte on CPU~~ **rejected**: 7.9 texts/s vs MiniLM 77 on CPU for +.009 mean ARI. MiniLM stays the CPU default.
    - ~~Enriched/hybrid text via the LLM~~ tested 2026-11-24, **rejected**: qwen3.5:4b (Ollama), MiniLM, seeds 0-9 on aerospace, bit_control, sample, uav_fms_phase2_audit. Mean ARI base .515, enriched .423, hybrid .458; enriched loses on all 4 sets and doubles noise. Hybrid gains only on bit_control (+.014) and uav_phase2 (+.021), within seed spread. The LLM output is mostly paraphrase (length x1.31) and costs ~15 s per requirement. Script: `docs/redesign/findings/exp/enriched_accuracy.py` (LLM cache `var/cache/gate/enriched_<name>.json`).
    - Eval baselines are still the pre-consensus values. Re-baseline only when the user agrees.
+   - **LLM topics, open:** the taxonomy prompt still caps at "4 to 20" topics. The variants experiment `llm_variants.py` (base / khint = about K pipeline clusters / consol / q2b / nocap) is partial in `var/cache/gate/llm_variants.jsonl`. consol loses on 3 of 4 small sets. khint on multidomain took over 20 min, cause under investigation.
 2. **Report findings still open:** #4 (the PDF caps listings at 25; CSV is complete), #12 (active learning ranks by margin: intended), architecture items 1-9 (provenance snapshot, artifact freshness, single-process job runner, separate SQL/npz lifecycles, no schema migration).
 3. ~~**Frontend:** browser click-through of the action buttons~~ done 2026-11-24 (puppeteer): accept/reject suggestion, move requirement, export download, feedback, recluster all pass with no console or API errors. A stale suggestion disables both Accept and Reject; that is by design (the backend returns 409 Stale, an API test covers it).
 
