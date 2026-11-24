@@ -113,3 +113,20 @@ def test_export_drops_stale_dependency_edges():
     feedback.submit(sid, a.id, other, "", "me")
     assert dependencies.get(sid).stale
     assert build_bundle(sid).edges == []  # exported edges must match the exported clusters
+
+
+def test_explanation_cache_not_reused_after_model_switch(monkeypatch):
+    from reqcluster.config import get_settings
+    from reqcluster.llm.gateway import LLMResult
+    from reqcluster.services import dependencies as D
+    sid = make()
+    e = tree(sid)["edges"][0]
+    req = D.ExplainRequest(source=e["source"], target=e["target"], provider="local")
+    monkeypatch.setattr(D, "explain_edge", lambda *a, **k: LLMResult("why", "llm", "local", None))
+    monkeypatch.setenv("REQCLUSTER_LOCAL_LLM_MODEL", "model-a")
+    get_settings.cache_clear()
+    assert D.explain(sid, req).cached is False
+    assert D.explain(sid, req).cached is True
+    monkeypatch.setenv("REQCLUSTER_LOCAL_LLM_MODEL", "model-b")  # a different LLM
+    get_settings.cache_clear()
+    assert D.explain(sid, req).cached is False

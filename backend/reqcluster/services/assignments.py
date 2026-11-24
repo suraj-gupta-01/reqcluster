@@ -9,6 +9,13 @@ from reqcluster.ml import keywords
 from reqcluster.models import AssignmentRow, AuditRow, ClusterRow, RequirementRow, RunRow
 
 
+def keep_labels(infos, old: dict[int, str]):
+    """Surviving clusters keep their label (LLM/user names); only keywords and size refresh."""
+    for c in infos:
+        c.label = old.get(c.cluster_id, c.label)
+    return infos
+
+
 def reassign(s: Session, run: RunRow, moves: dict[int, int], *, action: str, actor: str = "",
              details: dict | None = None) -> None:
     """Apply {requirement_pk: cluster_id} inside the caller's transaction.
@@ -37,7 +44,9 @@ def reassign(s: Session, run: RunRow, moves: dict[int, int], *, action: str, act
                      .where(AssignmentRow.run_id == run.id)
                      .order_by(RequirementRow.ordinal)).all()
     labels = np.array([r[0] for r in rows], dtype=np.int64)
-    infos = keywords.label_clusters([r[1] for r in rows], labels)
+    old = dict(s.execute(select(ClusterRow.cluster_id, ClusterRow.label)
+                         .where(ClusterRow.run_id == run.id)).all())
+    infos = keep_labels(keywords.label_clusters([r[1] for r in rows], labels), old)
     s.execute(delete(ClusterRow).where(ClusterRow.run_id == run.id))
     if infos:
         s.execute(insert(ClusterRow), [

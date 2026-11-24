@@ -123,3 +123,26 @@ def test_summary_reports_an_all_failed_enrichment(monkeypatch):
     enrichment.start(sid, "openai")
     out = enrichment.summary(sid)
     assert out.total == 4 and out.succeeded == 0 and out.failed == 4
+
+
+def test_model_switch_does_not_reuse_old_models_enrichment(monkeypatch):
+    from reqcluster.config import get_settings
+    from reqcluster.llm.enrich import Expansion
+
+    def fake(reqs, gateway, provider, on_chunk):
+        on_chunk(len(reqs), len(reqs), [Expansion(rid, f"expanded {t}", ["x"], "i", [], [], 0.9,
+                                                  [], "succeeded", "llm") for rid, t in reqs])
+
+    monkeypatch.setattr(enrichment, "expand_all", fake)
+    monkeypatch.setenv("REQCLUSTER_LOCAL_LLM_MODEL", "model-a")
+    get_settings.cache_clear()
+    sid = make()
+    assert enrichment.start(sid, "local").status == "succeeded"
+    assert len(enrichment.texts_for_mode(sid, "enriched")) == 4
+    assert enrichment.results(sid)[0].provider == "local"
+    monkeypatch.setenv("REQCLUSTER_LOCAL_LLM_MODEL", "model-b")
+    get_settings.cache_clear()
+    with pytest.raises(errors.Conflict):
+        enrichment.texts_for_mode(sid, "enriched")
+    assert enrichment.results(sid) == []
+    get_settings.cache_clear()

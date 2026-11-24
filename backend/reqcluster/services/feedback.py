@@ -15,7 +15,7 @@ from reqcluster.errors import Conflict, NotFound
 from reqcluster.export.bundle import csv_guard
 from reqcluster.jobs import JobContext, get_runner
 from reqcluster.ml import constraints as C
-from reqcluster.ml import keywords, metrics
+from reqcluster.ml import cluster, keywords, metrics
 from reqcluster.models import (
     AssignmentRow,
     ClusterRow,
@@ -24,7 +24,7 @@ from reqcluster.models import (
     RequirementRow,
     SessionRow,
 )
-from reqcluster.services.assignments import reassign
+from reqcluster.services.assignments import keep_labels, reassign
 from reqcluster.services.clustering import (
     ClusteringSummary,
     load_run_arrays,
@@ -260,6 +260,8 @@ def _recluster(ctx: JobContext, sid: int) -> ReclusterSummary:
         run = _current_run(s, sid)
         rid, params = run.id, dict(run.params)
         pks, texts, labels = _ordered(s, rid, sid)
+        old_labels = dict(s.execute(select(ClusterRow.cluster_id, ClusterRow.label)
+                                    .where(ClusterRow.run_id == rid)).all())
         cons = s.execute(select(ConstraintRow.a_id, ConstraintRow.b_id, ConstraintRow.kind,
                                 ConstraintRow.feedback_id)
                          .where(ConstraintRow.run_id == rid)).all()  # all carried, as history
@@ -280,8 +282,9 @@ def _recluster(ctx: JobContext, sid: int) -> ReclusterSummary:
     ctx.progress(0.6, "constraints")
     new, moved = C.apply(X, labels, must, cannot)
     seed = params.get("seed")
+    probs = cluster.membership(x10, new)  # moved rows: the old probabilities no longer apply
     m = metrics.compute(new, x10, seed if seed is not None else get_settings().seed)
-    clusters = keywords.label_clusters(texts, new)
+    clusters = keep_labels(keywords.label_clusters(texts, new), old_labels)
     ctx.check_cancel()
     new_rid, revision = persist_run(sid, "constrained", params, pks, new, probs, x10, xy,
                                     clusters, npz.get("edges", np.zeros((0, 3))).tolist(), m, warnings, {},

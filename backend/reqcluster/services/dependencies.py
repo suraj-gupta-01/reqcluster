@@ -132,6 +132,12 @@ def get(sid: int) -> TreeOut:
                        stale=row.params.get("edit_seq") != run.edit_seq)
 
 
+def _model(provider: str) -> str | None:
+    """LLM model behind a provider: a cached explanation is reused only for the same model."""
+    s = get_settings()
+    return {"local": s.local_llm_model, "openai": s.llm_model}.get(provider)
+
+
 def explain(sid: int, req: ExplainRequest) -> ExplanationOut:
     with session_scope() as s:
         run_id = _current_run(s, sid).id
@@ -142,7 +148,8 @@ def explain(sid: int, req: ExplainRequest) -> ExplanationOut:
             raise NotFound(f"no dependency edge {req.source} -> {req.target}")
         if not req.force:
             hit = s.get(DependencyExplanationRow, (run_id, req.source, req.target))
-            if hit is not None and hit.provider == (req.provider or effective_provider(get_settings())):
+            want = req.provider or effective_provider(get_settings())
+            if hit is not None and hit.provider == want and hit.explanation.get("model") == _model(want):
                 return ExplanationOut(source=req.source, target=req.target,
                                       explanation=hit.explanation["text"],
                                       provider=hit.provider, cached=True)
@@ -163,6 +170,7 @@ def explain(sid: int, req: ExplainRequest) -> ExplanationOut:
                 DependencyExplanationRow.source == req.source,
                 DependencyExplanationRow.target == req.target))
             s.add(DependencyExplanationRow(run_id=run_id, source=req.source, target=req.target,
-                                           provider=res.provider, explanation={"text": text}))
+                                           provider=res.provider,
+                                           explanation={"text": text, "model": _model(res.provider)}))
     return ExplanationOut(source=req.source, target=req.target, explanation=text,
                           provider=res.provider, cached=False)

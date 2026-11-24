@@ -53,3 +53,57 @@ def test_reassign_rejects_concurrent_edit():
         run = s.get(RunRow, run_id)
         run.edit_seq = seen  # this caller loaded the run before the first edit
         reassign(s, run, {rid: 0}, action="second")
+
+
+def _custom_labels(sid):
+    with session_scope() as s:
+        rid = s.get(SessionRow, sid).current_run_id
+        rows = list(s.scalars(select(ClusterRow).where(ClusterRow.run_id == rid)))
+        for r in rows:
+            r.label = f"Custom {r.cluster_id} Topic"
+        return {r.cluster_id: r.label for r in rows}
+
+
+def _current_clusters(sid):
+    with session_scope() as s:
+        rid = s.get(SessionRow, sid).current_run_id
+        return {c.cluster_id: (c.label, c.size) for c in s.scalars(
+            select(ClusterRow).where(ClusterRow.run_id == rid))}
+
+
+def test_reassign_keeps_custom_labels_and_refreshes_size():
+    sid = make()
+    clustering.start(sid, ClusteringParams(min_cluster_size=5))
+    custom = _custom_labels(sid)
+    items, _ = sessions.requirements(sid, page_size=1000)
+    first = next(i for i in items if i.cluster_id != -1)
+    before = _current_clusters(sid)
+    with session_scope() as s:
+        run = s.get(RunRow, s.get(SessionRow, sid).current_run_id)
+        reassign(s, run, {first.id: -1}, action="test")
+    after = _current_clusters(sid)
+    assert {c: v[0] for c, v in after.items()} == {c: custom[c] for c in after}
+    assert after[first.cluster_id][1] == before[first.cluster_id][1] - 1
+
+
+def test_reassign_new_cluster_id_gets_keyword_label():
+    sid = make()
+    clustering.start(sid, ClusteringParams(min_cluster_size=5))
+    custom = _custom_labels(sid)
+    items, _ = sessions.requirements(sid, page_size=1000)
+    first = next(i for i in items if i.cluster_id != -1)
+    new_id = max(custom) + 1
+    with session_scope() as s:
+        run = s.get(RunRow, s.get(SessionRow, sid).current_run_id)
+        reassign(s, run, {first.id: new_id}, action="test")
+    assert _current_clusters(sid)[new_id][0] not in custom.values()
+
+
+def test_recluster_keeps_custom_labels():
+    from reqcluster.services import feedback
+    sid = make()
+    clustering.start(sid, ClusteringParams(min_cluster_size=5))
+    custom = _custom_labels(sid)
+    assert feedback.recluster(sid).status == "succeeded"
+    after = _current_clusters(sid)
+    assert after and all(after[c][0] == custom[c] for c in after if c in custom)

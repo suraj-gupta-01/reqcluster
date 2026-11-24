@@ -197,3 +197,45 @@ def test_later_move_supersedes_contradicting_constraints():
     assert job.status == "succeeded", job
     lab = labels(sid)
     assert lab[a] == lab[b] != -1
+
+
+def test_recluster_recomputes_probabilities_of_moved_rows(monkeypatch):
+    sid = clustered()
+    a, _, dst = two_clusters(sid)
+    feedback.submit(sid, a, dst)
+    real = feedback.C.apply
+
+    def apply_noise(X, lab, must, cannot):
+        new, moved = real(X, lab, must, cannot)
+        new = new.copy()
+        new[0] = -1  # a cannot-link pushes row 0 to noise
+        return new, moved + 1
+    monkeypatch.setattr(feedback.C, "apply", apply_noise)
+    assert feedback.recluster(sid).status == "succeeded"
+    first = min(sessions.requirements(sid)[0], key=lambda i: i.ordinal)
+    assert first.is_noise and first.probability == 0.0
+
+
+def test_cluster_ids_not_reissued_after_recluster():
+    from reqcluster.models import RunRow
+    sid = clustered()
+    a, _, dst = two_clusters(sid)
+    feedback.submit(sid, a, dst)
+    with session_scope() as db:
+        db.scalars(select(RunRow)).first().max_cluster_id = 99  # earlier merges retired ids up to 99
+    feedback.recluster(sid)
+    with session_scope() as db:
+        assert db.scalar(select(RunRow.max_cluster_id).order_by(RunRow.revision.desc())) >= 99
+
+
+def test_cluster_id_zero_not_reissued_when_recluster_is_all_noise(monkeypatch):
+    from reqcluster.models import RunRow
+    sid = clustered()
+    a, _, dst = two_clusters(sid)
+    feedback.submit(sid, a, dst)
+    with session_scope() as db:
+        db.scalars(select(RunRow)).first().max_cluster_id = 0  # id 0 already issued
+    monkeypatch.setattr(feedback.C, "apply", lambda X, lab, must, cannot: (lab * 0 - 1, len(lab)))
+    feedback.recluster(sid)
+    with session_scope() as db:
+        assert db.scalar(select(RunRow.max_cluster_id).order_by(RunRow.revision.desc())) == 0

@@ -204,3 +204,31 @@ def test_llm_clusterer_samples_and_survives_failed_batches(monkeypatch):
     with session_scope() as s:
         run = s.scalars(select(RunRow).order_by(RunRow.revision.desc())).first()
         assert "LLM topics: classification failed: used hdbscan clusters" in run.warnings
+
+
+def test_run_and_run_embeddings_embed_same_text(monkeypatch):
+    boiler = "This document is confidential and proprietary to Acme Corporation."
+    texts = [f"{boiler} The {TOPICS[i % 3]} subsystem shall report {'x' * i} quickly"
+             for i in range(30)]
+    sid = make(texts=texts)
+    seen = []
+    real = clustering.embeddings.embed
+
+    def rec(t, *a, **k):
+        seen.append(list(t))
+        return real(t, *a, **k)
+    monkeypatch.setattr(clustering.embeddings, "embed", rec)
+    clustering.start(sid, ClusteringParams())
+    with session_scope() as db:
+        run = db.scalar(select(RunRow))
+    clustering.run_embeddings(sid, run)
+    assert seen[0] == seen[-1] and seen[0] != texts
+
+
+def test_metrics_ignore_duplicate_rows():
+    uniq = [f"The {TOPICS[i % 3]} subsystem shall report status code {i} quickly" for i in range(30)]
+    a = make(texts=uniq)
+    b = make(texts=uniq + uniq)
+    ma = clustering.start(a, ClusteringParams()).result["metrics"]
+    mb = clustering.start(b, ClusteringParams()).result["metrics"]
+    assert ma["silhouette"] == pytest.approx(mb["silhouette"], abs=1e-6)

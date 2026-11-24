@@ -66,6 +66,23 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _provider_key(provider: str) -> str:
+    """Stored provider: "local:<model>" / "openai:<model>" so a model switch does not reuse old rows."""
+    s = get_settings()
+    if provider == "auto":
+        provider = effective_provider(s)
+    model = {"local": s.local_llm_model, "openai": s.llm_model}.get(provider)
+    return f"{provider}:{model}" if model is not None else provider
+
+
+def _current_keys() -> list[str]:
+    return [_provider_key(p) for p in ("mock", "local", "openai")]
+
+
+def _bare(key: str) -> str:
+    return key.split(":", 1)[0]
+
+
 def start(sid: int, provider: ProviderName | None) -> Job:
     with session_scope() as s:
         _row(s, sid)
@@ -85,7 +102,7 @@ def _run(ctx: JobContext, sid: int, provider: ProviderName | None) -> Enrichment
 
     def save(done: int, total: int, new: list[Expansion]) -> None:
         nonlocal ok, fb, n
-        _persist(sid, provider, text_of, new)
+        _persist(sid, _provider_key(provider), text_of, new)
         n += len(new)
         ok += sum(e.status == "succeeded" for e in new)
         fb += sum(e.status == "succeeded" and _is_fallback(e.source, provider) for e in new)
@@ -126,7 +143,7 @@ def _persist(sid: int, provider: str, text_of: dict[int, str], results: list[Exp
 
 def _is_fallback(source: str, provider: str | None) -> bool:
     """Template text produced because a real provider failed (mock output is the intended text)."""
-    return source == "fallback" and (provider or "mock") != "mock"
+    return source == "fallback" and _bare(provider or "mock") != "mock"
 
 
 def results(sid: int) -> list[EnrichmentOut]:
@@ -135,7 +152,8 @@ def results(sid: int) -> list[EnrichmentOut]:
         reqs = {r.id: r for r in s.scalars(select(RequirementRow)
                                            .where(RequirementRow.session_id == sid))}
         latest: dict[int, EnrichmentRow] = {}
-        for e in s.scalars(select(EnrichmentRow).where(EnrichmentRow.session_id == sid)
+        for e in s.scalars(select(EnrichmentRow).where(
+                EnrichmentRow.session_id == sid, EnrichmentRow.provider.in_(_current_keys()))
                            .order_by(EnrichmentRow.created_at, EnrichmentRow.id)):
             latest[e.requirement_id] = e
         return [EnrichmentOut(
@@ -143,7 +161,7 @@ def results(sid: int) -> list[EnrichmentOut]:
             domain_terms=e.domain_terms, functional_intent=e.functional_intent,
             mentioned_components=e.mentioned_components, assumptions=e.assumptions,
             confidence=e.confidence, warnings=e.warnings, status=e.status, source=e.source,
-            provider=e.provider, quality=e.quality or {})
+            provider=_bare(e.provider), quality=e.quality or {})
             for rid, e in sorted(latest.items(), key=lambda kv: reqs[kv[0]].ordinal)]
 
 
@@ -156,7 +174,8 @@ def texts_for_mode(sid: int, mode: str) -> list[str]:
         by_id = {r.id: r for r in reqs}
         if mode != "base":
             for e in s.scalars(select(EnrichmentRow).where(
-                    EnrichmentRow.session_id == sid, EnrichmentRow.status == "succeeded")
+                    EnrichmentRow.session_id == sid, EnrichmentRow.status == "succeeded",
+                    EnrichmentRow.provider.in_(_current_keys()))
                     .order_by(EnrichmentRow.created_at, EnrichmentRow.id)):
                 r = by_id.get(e.requirement_id)
                 if r is not None and e.text_hash == _hash(r.text) and not _is_fallback(e.source,
@@ -176,7 +195,8 @@ def summary(sid: int) -> EnrichmentOverview:
         reqs = {r.id: r for r in s.scalars(select(RequirementRow)
                                            .where(RequirementRow.session_id == sid))}
         latest: dict[int, EnrichmentRow] = {}
-        for e in s.scalars(select(EnrichmentRow).where(EnrichmentRow.session_id == sid)
+        for e in s.scalars(select(EnrichmentRow).where(
+                EnrichmentRow.session_id == sid, EnrichmentRow.provider.in_(_current_keys()))
                            .order_by(EnrichmentRow.created_at, EnrichmentRow.id)):
             latest[e.requirement_id] = e
         if not latest:
@@ -186,7 +206,7 @@ def summary(sid: int) -> EnrichmentOverview:
         fallback = sum(e.status == "succeeded" and _is_fallback(e.source, e.provider)
                        for _, e in every)
         items = [(r, e) for r, e in every if e.status == "succeeded"]
-        provider = every[-1][1].provider  # an all-failed run is still reported, with its counts
+        provider = _bare(every[-1][1].provider)  # an all-failed run is still reported, with its counts
         pairs = [(rid, reqs[rid].text) for rid, _ in items]
         exps = [Expansion(rid, e.expanded_text, e.domain_terms, e.functional_intent,
                           e.mentioned_components, e.assumptions, e.confidence or 0.0,
