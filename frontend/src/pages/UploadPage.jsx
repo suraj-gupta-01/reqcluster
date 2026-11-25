@@ -205,7 +205,7 @@ export default function UploadPage({ onSessionCreated }) {
                       <option value="hdbscan">HDBSCAN (default, most robust)</option>
                       <option value="ward">Ward + outliers (large mixed-domain sets)</option>
                       <option value="llm" disabled={!llmAvailable}>
-                  LLM topics (needs an LLM; ~2 s per requirement){llmAvailable ? '' : ' (no LLM detected)'}
+                  LLM topics (needs an LLM; labels at most 200 requirements, a few minutes){llmAvailable ? '' : ' (no LLM detected)'}
                 </option>
                     </select>
                     {params.clusterer === 'ward' && <p className="text-xs text-gray-600 mt-1">Min cluster size and min samples only drive outlier detection.</p>}

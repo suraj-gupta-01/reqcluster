@@ -225,7 +225,7 @@ function Enrichment({ sessionId, reloadSession }) {
                 <option value="hdbscan">HDBSCAN (default, most robust)</option>
                 <option value="ward">Ward + outliers (large mixed-domain sets)</option>
                 <option value="llm" disabled={!llmAvailable}>
-                  LLM topics (needs an LLM; ~2 s per requirement){llmAvailable ? '' : ' (no LLM detected)'}
+                  LLM topics (needs an LLM; labels at most 200 requirements, a few minutes){llmAvailable ? '' : ' (no LLM detected)'}
                 </option>
               </select>
             </label>
