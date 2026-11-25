@@ -139,6 +139,8 @@ uv run python scripts/llm_smoke.py --help
 
 Default provider is `auto`: local Ollama when it serves the configured model, else `mock` (deterministic, no network). `GET /api/llm` shows which one is active.
 
+If local LLM calls take about a minute each on a laptop NVIDIA GPU, check the GPU under load with `nvidia-smi --query-gpu=pstate,clocks.mem --format=csv`. If it is stuck in P5 with a low memory clock, run `sudo systemctl restart nvidia-powerd` (seen after suspend on an HP Victus; it made calls about 6x faster).
+
 ## Configuration
 
 Read from the environment and `.env`; real env vars win. All variables with comments: [.env.example](.env.example).

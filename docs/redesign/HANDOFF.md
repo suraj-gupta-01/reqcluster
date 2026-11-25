@@ -87,18 +87,12 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
    - Store it in `runs.provenance`.
    - `run_embeddings` warns when the revision or text version differs.
 4. **Re-measure end to end in the real app path** (`audit_check.py`, `prod_check.py`), because `ccab298` changed what base mode embeds. Then run the eval fast suite: `CUDA_VISIBLE_DEVICES="" uv run python -m eval run --model real --suite fast`. Refreshing the baselines needs the user's OK.
-5. **Fast local LLM on 4 GB.** Measured 2026-11-25 with `exp/llm_speed.py` and scratchpad probes; a bench `ollama serve` ran on :11435.
-   - **Speed:** qwen3.5:4b generates 3.3-3.6 tok/s, so one classify call (236 tokens) takes about 70 s. qwen3.5:2b (Q8_0) does 4.6 tok/s and is not faster per call, because it prints pretty JSON: 442 tokens.
-   - **No effect:** `OLLAMA_FLASH_ATTENTION=1` with KV q8_0; `format` schema, json or none; num_ctx 4096-16384; and forcing all layers onto the GPU (`num_gpu: 99`, 33/33 layers, 2.5 GB). Ollama 0.40.16 by default puts only 21/33 layers on the GPU, but that is not the bottleneck either.
-   - **Bottleneck (root cause, host-level):** the RTX 2050 stays in pstate P5 with its memory clock at 780 MHz for every CUDA program (supported: 375/780/5486/7001 MHz).
-     - A torch device-to-device copy measures 9.6 GB/s, against 112 GB/s spec.
-     - Decode is bandwidth-bound: 2.5 GB of weights / 9.6 GB/s is about 3.8 tok/s, which matches the measured speed for both qwen3.5:4b and qwen3:4b.
-     - Prompt processing is compute-bound and fast (1,000-2,200 tok/s).
-     - Not the cause: the ACPI platform profile (`performance` changed nothing; restored to `quiet`), offload, flags, format, ctx, or the model architecture.
-     - Remaining suspects need root, so they are for the user to try. Lock memory clocks with `sudo nvidia-smi -lmc 7001` (undo: `-rmc`). Check the laptop vendor's dGPU/TGP mode (EC or WMI, nvidia-powerd is active). Check the driver (620.70.06).
-   - **qwen3.5:2b quality** on aerospace: 39 topics, ARI .145 (vs .663 for 4b). Rejected.
-   - **qwen3:4b** (pulled, benchmark only) at the same 3.8 tok/s needs 36 s per classify call vs 70 s, because it writes 136 tokens vs 236. Its LLM-topics ARI is not measured yet.
-   - **Next:** once the memory clock is fixed, re-run `exp/llm_speed.py speed`, then `quality` for qwen3.5:4b and qwen3:4b. Do not change the default model without the user's OK (it changes enrichment).
+5. **Fast local LLM on 4 GB: SOLVED 2026-11-25 (host fix, no code change).**
+   - **Root cause:** a stuck `nvidia-powerd` (HP Victus 15-fa1xxx, Dynamic Boost) held the RTX 2050 in P5 under a software power cap (about 3-18 W, memory at 780 MHz, 9.6 GB/s copy bandwidth).
+   - **Fix:** `sudo systemctl restart nvidia-powerd`. After it, the GPU runs at P0 with memory at 7001 MHz (104.6 GB/s) in every platform profile, including `quiet`. The power profile and the `nvidia-smi -lmc` clock lock are not needed.
+   - **LLM-topics path, aerospace, qwen3.5:4b:** classify call 72 s -> 11.8 s, discover 86 s -> 20 s, total about 6 min -> 67 s. ARI unchanged at .663.
+   - **Rejected:** qwen3:4b (ARI .462, not faster; removed). qwen3.5:2b (ARI .145). Flash-attention / q8 KV, `format`, num_ctx and `num_gpu` change nothing.
+   - **If LLM calls are slow again** (for example after suspend), restart nvidia-powerd and check with `nvidia-smi --query-gpu=pstate,clocks.mem --format=csv` under load (expect P0 and 7001 MHz).
 6. **V6, LLM-guided UMAP: REJECTED 2026-11-25** (`exp/combine_v6.py`, re-measured on the 20-run consensus; 10 sets: the 6 cached plus 4 holdout sets labelled with real qwen3.5:4b calls).
    - **V6 tw0.2:** mean .551 vs V0 .521, but promise -.186 and multidomain -.156. The LLM's few broad topics override fine groups.
    - **V6s (safeguard):** keep a label only if at least half of its 10 neighbours share it; skip if ARI(L, V0) < .1. Mean .539 (+.018, rule needs +.02), worst uav_fms_2k -.025. Safe under random labels (it equals V0), but it misses the rule and costs about 15 min of LLM calls per run on this GPU.
