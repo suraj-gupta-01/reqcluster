@@ -99,14 +99,12 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
    - **qwen3.5:2b quality** on aerospace: 39 topics, ARI .145 (vs .663 for 4b). Rejected.
    - **qwen3:4b** (pulled, benchmark only) at the same 3.8 tok/s needs 36 s per classify call vs 70 s, because it writes 136 tokens vs 236. Its LLM-topics ARI is not measured yet.
    - **Next:** once the memory clock is fixed, re-run `exp/llm_speed.py speed`, then `quality` for qwen3.5:4b and qwen3:4b. Do not change the default model without the user's OK (it changes enrichment).
-6. **V6, LLM-guided UMAP**, for path 3. This is the best design found:
-   - Offline result (`combine_llm.py`, 6 sets x 5 seeds, cached LLM labels): mean ARI .675 vs pipeline .556 vs LLM-only .627. Aerospace .774, sample .836, worst set −.016 (uav_phase2).
-   - Mechanism: `umap.UMAP(...).fit_transform(U, y=L_u)` with `target_weight=0.2` in each consensus seed run, then the production consensus.
-   - **Risk:** with random LLM labels aerospace fell from .557 to .156. Add a safeguard before shipping: keep an LLM label only where most of its kNN neighbours share it (others get y=-1), and skip guidance when ARI(L, pipeline) is very low.
-   - Then run the holdout with `docs/redesign/findings/exp/combine_holdout.py` (multidomain, promise, dependency_gold, uav_fms_2k; real LLM calls, about 1 h). It is tested and works; a dry run passed.
-   - **Adopt only if,** over all 10 sets, mean ARI rises by at least .02 and no set drops more than .03. Then ship it as the `clusterer="llm"` implementation: `pipeline.run(..., prior=...)` replaces `relabel`.
+6. **V6, LLM-guided UMAP: REJECTED 2026-11-25** (`exp/combine_v6.py`, re-measured on the 20-run consensus; 10 sets: the 6 cached plus 4 holdout sets labelled with real qwen3.5:4b calls).
+   - **V6 tw0.2:** mean .551 vs V0 .521, but promise -.186 and multidomain -.156. The LLM's few broad topics override fine groups.
+   - **V6s (safeguard):** keep a label only if at least half of its 10 neighbours share it; skip if ARI(L, V0) < .1. Mean .539 (+.018, rule needs +.02), worst uav_fms_2k -.025. Safe under random labels (it equals V0), but it misses the rule and costs about 15 min of LLM calls per run on this GPU.
+   - Do not re-tune on these sets: the holdout is now spent. `clusterer="llm"` stays as it is (discover/classify/propagate).
 7. **Known open bugs:**
-   - Heavily duplicated topics with fewer than `mcs` distinct texts merge into another cluster. There is a strict xfail test in `tests/unit/test_pipeline.py`. The "keep min_samples copies" fix dropped stress_600 from .92 to .33, so it needs a different design.
+   - FIXED `de7676b`: heavily duplicated topics with fewer than `mcs` distinct texts (post-pass `cluster.duplicate_groups`; gate: mean ARI unchanged, worst set -.0005).
    - The PDF has no CJK glyphs (DejaVu has none). Noto CJK cannot fix it: ReportLab rejects CFF fonts ("postscript outlines are not supported"). A fix needs a TrueType-outline CJK font (Windows `msyh.ttc`/`simsun.ttc`, Linux `wqy-zenhei`) plus per-run font fallback.
    - The architecture limit is one process per database (job sweep). Documented in README (`d40b120`).
 8. **Backlog:**
