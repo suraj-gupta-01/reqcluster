@@ -90,9 +90,15 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
 5. **Fast local LLM on 4 GB.** Measured 2026-11-25 with `exp/llm_speed.py` and scratchpad probes; a bench `ollama serve` ran on :11435.
    - **Speed:** qwen3.5:4b generates 3.3-3.6 tok/s, so one classify call (236 tokens) takes about 70 s. qwen3.5:2b (Q8_0) does 4.6 tok/s and is not faster per call, because it prints pretty JSON: 442 tokens.
    - **No effect:** `OLLAMA_FLASH_ATTENTION=1` with KV q8_0; `format` schema, json or none; num_ctx 4096-16384; and forcing all layers onto the GPU (`num_gpu: 99`, 33/33 layers, 2.5 GB). Ollama 0.40.16 by default puts only 21/33 layers on the GPU, but that is not the bottleneck either.
-   - **Bottleneck:** the GPU sits at 100% utilisation (P5, 1710 MHz SM, 17 W) for 300 ms per token. That is about 9.2 ms per layer on both models (4b: 32 layers, 2b: 24), independent of width. This points to the Qwen3.5 hybrid gated-delta-net layers' kernels, not to bandwidth or offload.
+   - **Bottleneck (root cause, host-level):** the RTX 2050 stays in pstate P5 with its memory clock at 780 MHz for every CUDA program (supported: 375/780/5486/7001 MHz).
+     - A torch device-to-device copy measures 9.6 GB/s, against 112 GB/s spec.
+     - Decode is bandwidth-bound: 2.5 GB of weights / 9.6 GB/s is about 3.8 tok/s, which matches the measured speed for both qwen3.5:4b and qwen3:4b.
+     - Prompt processing is compute-bound and fast (1,000-2,200 tok/s).
+     - Not the cause: the ACPI platform profile (`performance` changed nothing; restored to `quiet`), offload, flags, format, ctx, or the model architecture.
+     - Remaining suspects need root, so they are for the user to try. Lock memory clocks with `sudo nvidia-smi -lmc 7001` (undo: `-rmc`). Check the laptop vendor's dGPU/TGP mode (EC or WMI, nvidia-powerd is active). Check the driver (620.70.06).
    - **qwen3.5:2b quality** on aerospace: 39 topics, ARI .145 (vs .663 for 4b). Rejected.
-   - **Next:** benchmark a standard-attention model of about 4B parameters (needs a download, and it changes the enrichment model, so it needs the user's OK), or a newer Ollama.
+   - **qwen3:4b** (pulled, benchmark only) at the same 3.8 tok/s needs 36 s per classify call vs 70 s, because it writes 136 tokens vs 236. Its LLM-topics ARI is not measured yet.
+   - **Next:** once the memory clock is fixed, re-run `exp/llm_speed.py speed`, then `quality` for qwen3.5:4b and qwen3:4b. Do not change the default model without the user's OK (it changes enrichment).
 6. **V6, LLM-guided UMAP**, for path 3. This is the best design found:
    - Offline result (`combine_llm.py`, 6 sets x 5 seeds, cached LLM labels): mean ARI .675 vs pipeline .556 vs LLM-only .627. Aerospace .774, sample .836, worst set −.016 (uav_phase2).
    - Mechanism: `umap.UMAP(...).fit_transform(U, y=L_u)` with `target_weight=0.2` in each consensus seed run, then the production consensus.

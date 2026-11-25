@@ -25,7 +25,7 @@ OUT = GATE / "llm_speed.jsonl"
 PORT = 11435
 URL = f"http://127.0.0.1:{PORT}"
 CONFIGS = {"default": {}, "fa_q8": {"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}}
-MODELS = ["qwen3.5:4b", "qwen3.5:2b"]
+MODELS = os.environ.get("MODELS", "qwen3.5:4b,qwen3.5:2b").split(",")
 SETS = ["aerospace", "bit_control", "sample", "uav_fms_phase2_audit", "adversarial",
         "uav_fms_stress_600"]
 
