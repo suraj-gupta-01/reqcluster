@@ -37,6 +37,41 @@ Script: `exp/consensus_variance.py`, output in `var/cache/gate/consensus_varianc
   - gains: aerospace .505 to .529, adversarial .324 to .342, sample .465 to .477, uav_phase2 .903 to .913, multidomain .689 to .703.
   - losses: bit_control .185 to .169, dependency_gold .183 to .154, promise .058 to .049. These three are granularity-limited sets (see `error_analysis.md`).
 
+## Paired A/B in the production text path (old `ca205db` vs new)
+10 sets x seeds 0-4, same cached embeddings; per-set table in the session scratchpad, summary here.
+
+| model | mean ARI | worst seed (mean over sets) | agreement |
+|---|---|---|---|
+| gte | .523 -> .529 | .499 -> .517 | .827 -> .908 |
+| MiniLM | .523 -> .521 | .506 -> .513 | .871 -> .928 |
+
+Largest per-set changes:
+- **Gains:** gte stress_600 +.072, aerospace +.024/+.039, multidomain +.008/+.031.
+- **Losses:** dependency_gold -.031/-.028, MiniLM sample -.028 (5 seeds; the 20-draw run says +.012), MiniLM uav_fms_2k -.019.
+
+The uav_fms_2k loss is granularity, not error. The converged consensus splits two of the 17 gold groups into coherent subtopics:
+- Datalink: "primary/secondary radio" vs link manager/decoder.
+- GroundStation: "operator display/moving map" vs ground control station.
+
+200 epochs does not recover it (.946). Five runs reached .979 only because the coarse co-association matrix missed the split.
+
+## Rejected alternative: medoid partition
+I tested picking the run with the highest mean ARI to the other 19 runs, then applying rescue. This keeps a single run's granularity. 10 sets x 10 draws:
+
+| variant | mean | p10 | agree |
+|---|---|---|---|
+| medoid | .502 | .471 | .857 |
+| adopted | .522 | .512 | .862 |
+
+The medoid wins only on the granularity-limited sets: bit_control .206, dependency_gold .200. It loses badly on sample (.380, p10 .290) and on uav_phase2/stress (.845/.856).
+
+## Eval gates
+`python -m eval run --model real --suite fast` fails 2 gates against the stored baselines. The old code (`ca205db`) passes the same eval.
+- **bit_control `hungarian_accuracy_pct`:** 47.25 -> 39 (k 6 -> 10).
+- **uav_fms_2k `accuracy_noise_inclusive_pct`:** 96.85 -> 94.34 (k 17 -> 18; the subtopic split above).
+
+The eval uses one seed. Over 20 draws, bit_control falls .185 -> .169 and uav_fms_2k averages .973. Refreshing the baselines needs the user's OK.
+
 ## Cost
 Each extra consensus run used to call `reduce.reduce`, which also computed the 2-D viz UMAP and then discarded it. That was about half the time of each run: 2.44 s vs 1.24 s at 1,204 rows.
 

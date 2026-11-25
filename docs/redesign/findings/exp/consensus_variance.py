@@ -35,10 +35,12 @@ from sklearn.metrics import adjusted_rand_score as ari
 ROOT = Path(__file__).resolve().parents[4]
 GATE = ROOT / "var" / "cache" / "gate"
 EMB = GATE / "consensus_variance_emb"
-EP100 = "--ep100" in sys.argv  # runs 1..R-1 at 100 epochs (run 0 stays 200: it is the shown layout)
-OUT = GATE / ("consensus_variance_ep100.jsonl" if EP100 else "consensus_variance.jsonl")
+MEDOID = "--medoid" in sys.argv  # medoid partition (max mean ARI to the other runs) + rescue
+EP100 = "--ep100" in sys.argv or MEDOID  # runs 1..R-1 at 100 epochs (run 0 stays 200: it is the shown layout)
+OUT = GATE / ("consensus_variance_medoid.jsonl" if MEDOID else
+              "consensus_variance_ep100.jsonl" if EP100 else "consensus_variance.jsonl")
 DSS = ["aerospace", "bit_control", "sample", "uav_fms_phase2_audit", "dependency_gold",
-       "adversarial", "uav_fms_stress_600", "promise", "multidomain"]
+       "adversarial", "uav_fms_stress_600", "promise", "multidomain", "uav_fms_2k"]
 DRAWS = int(os.environ.get("DRAWS", 20))
 
 
@@ -133,6 +135,15 @@ def work(job):
     if EP100:
         std = [hdb(_umap(U, base + i, epochs=200 if i == 0 else 100)) for i in range(20)]
         rows = []
+        if MEDOID:
+            A = np.array([[ari(a, b) for b in std] for a in std])
+            outs = {"medoid20": cluster.rescue(U, std[int(A.mean(axis=1).argmax())]),
+                    "ep100_r20_hdb": finals(std, U, mcs)["hdb"]}
+            for v, lab in outs.items():
+                full = np.asarray(lab)[inv]
+                rows.append(dict(ds=ds, draw=d, v=v, ari=float(ari(gold, full)), k=int(full.max() + 1),
+                                 noise=float((full == -1).mean()), labels=full.tolist()))
+            return rows
         for r in (5, 10, 20):
             full = np.asarray(finals(std[:r], U, mcs)["hdb"])[inv]
             rows.append(dict(ds=ds, draw=d, v=f"ep100_r{r}_hdb", ari=float(ari(gold, full)),
