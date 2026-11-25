@@ -1,5 +1,7 @@
 import numpy as np
 from scipy.cluster.hierarchy import fcluster, linkage
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 from sklearn.cluster import HDBSCAN
 
 from . import labels as L
@@ -52,6 +54,47 @@ def _agreement(co: np.ndarray, labels: np.ndarray) -> np.ndarray:
     return out
 
 
+def _radii(X: np.ndarray, labels: np.ndarray, ids: list):
+    """Unit rows, unit centroids, and each cluster's 10th-percentile member cosine to its centroid."""
+    Xu = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+    g = L.groups(labels)
+    C = np.stack([Xu[g[c]].mean(axis=0) for c in ids])
+    C /= np.maximum(np.linalg.norm(C, axis=1, keepdims=True), 1e-12)
+    radius = np.array([np.quantile(Xu[g[c]] @ C[i], 0.1) for i, c in enumerate(ids)])
+    return Xu, C, radius
+
+
+def duplicate_groups(U: np.ndarray, labels: np.ndarray, counts: np.ndarray, mcs: int) -> np.ndarray:
+    """Dedup hides copy weight from HDBSCAN: duplicated noise rows (>= 2 copies) that are as close
+    as the widest pair inside a typical cluster, and whose copies together reach mcs, form a cluster.
+    Only those rows change, so density and ordinary noise are untouched."""
+    labels = labels.copy()
+    noise = np.flatnonzero((labels == -1) & (counts >= 2))
+    ids, _ = L.centroids(U, labels)
+    if not ids or not len(noise):
+        return labels
+    Xu = U / np.maximum(np.linalg.norm(U, axis=1, keepdims=True), 1e-12)
+    # pairwise threshold in pairwise geometry (a member-centroid radius is ~sqrt of it): median over
+    # clusters of the widest member-member cosine a cluster already contains
+    rng = np.random.default_rng(0)
+    q = []
+    for idx in L.groups(labels).values():
+        # shortcut: min over <=300 sampled members bounds the n^2 block; slightly tighter than exact on big clusters
+        idx = idx if len(idx) <= 300 else rng.choice(idx, 300, replace=False)
+        S = Xu[idx] @ Xu[idx].T
+        q.append(S[np.triu_indices(len(idx), 1)].min() if len(idx) > 1 else 1.0)
+    tau = float(np.median(q))
+    A = csr_matrix(Xu[noise] @ Xu[noise].T >= tau)
+    k, comp = connected_components(A, directed=False)
+    nxt = int(labels.max()) + 1
+    for c in range(k):
+        rows = noise[comp == c]
+        if counts[rows].sum() >= mcs:
+            labels[rows] = nxt
+            nxt += 1
+    return labels
+
+
 def rescue(X: np.ndarray, labels: np.ndarray) -> np.ndarray:
     """Noise rows join their nearest cluster (cosine to centroid) only if they are at least as
     close as that cluster's 10th-percentile member (one stray member must not widen the radius)."""
@@ -60,11 +103,7 @@ def rescue(X: np.ndarray, labels: np.ndarray) -> np.ndarray:
     ids, _ = L.centroids(X, labels)
     if not ids or not len(noise):
         return labels
-    Xu = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
-    g = L.groups(labels)
-    C = np.stack([Xu[g[c]].mean(axis=0) for c in ids])
-    C /= np.maximum(np.linalg.norm(C, axis=1, keepdims=True), 1e-12)
-    radius = np.array([np.quantile(Xu[g[c]] @ C[i], 0.1) for i, c in enumerate(ids)])
+    Xu, C, radius = _radii(X, labels, ids)
     S = Xu[noise] @ C.T
     best = S.argmax(axis=1)
     ok = S[np.arange(len(noise)), best] >= radius[best]

@@ -69,6 +69,12 @@ def run(embeddings, texts, params: ClusteringParams, *, seed: int, threads: int 
     x10u, xyu = step("reduce", 0.0, lambda: reduce.reduce(U, seed))
     mcs = params.min_cluster_size or cluster.auto_min_cluster_size(len(U))
     labels_u, probs_u = step("cluster", 0.4, lambda: _cluster(U, x10u, params, mcs, seed))
+    new_u = cluster.duplicate_groups(U, labels_u, np.bincount(inv, minlength=len(U)), mcs)
+    grown = np.flatnonzero((new_u != labels_u) & (labels_u == -1))
+    if len(grown):
+        probs_u = probs_u.copy()
+        probs_u[grown] = cluster.membership(x10u, new_u)[grown]
+    labels_u = new_u
     labels, probs, x10, xy = labels_u[inv], probs_u[inv], x10u[inv], xyu[inv]
     names: dict[int, str] = {}
     out = relabel(labels, x10) if relabel else None

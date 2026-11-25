@@ -247,9 +247,6 @@ def test_relabel_hook_replaces_labels_and_names():
     assert (same.labels == base.labels).all()
 
 
-# Known bug, fix not adopted: keeping min_samples copies fragments duplicate-heavy sets (audit_check.py:
-# uav_fms_stress_600 ARI .92 -> .33), so it needs a different design.
-@pytest.mark.xfail(strict=True, reason="dedup drops topics with fewer than mcs distinct texts")
 def test_heavily_duplicated_small_topic_forms_own_cluster():
     rng = np.random.default_rng(0)
     d = 384
@@ -262,6 +259,25 @@ def test_heavily_duplicated_small_topic_forms_own_cluster():
     lab = np.asarray(pipeline.run(X, [f"t{i}" for i in range(len(X))], P(), seed=0).labels)
     assert lab[:60].min() >= 0 and len(set(lab[:60])) == 1  # 4 distinct texts x 15 copies
     assert not set(lab[:60]) & set(lab[60:])
+
+
+def test_duplicate_groups_leave_singletons_and_clusters_alone():
+    from reqcluster.ml.cluster import duplicate_groups
+
+    def v(a):
+        return [np.cos(a), np.sin(a)]
+
+    U = np.array([v(0.02 * i) for i in range(10)] + [v(1.0), v(1.0), v(2.0), v(2.0)])
+    lab = np.array([0] * 10 + [-1] * 4)
+    # (a) singleton noise stays; (b) cluster untouched
+    out = duplicate_groups(U, lab, np.ones(14, int), 5)
+    assert out.tolist() == lab.tolist()
+    # (c) two far-apart noise groups of 3 copies each (mcs 5) do not merge; each alone is < 5
+    cnt = np.array([1] * 10 + [2, 1, 2, 1])
+    assert duplicate_groups(U, lab, cnt, 5).tolist() == lab.tolist()
+    # near-duplicate noise rows whose copies reach mcs become a new cluster
+    cnt = np.array([1] * 10 + [3, 3, 1, 1])
+    assert duplicate_groups(U, lab, cnt, 5).tolist() == [0] * 10 + [1, 1, -1, -1]
 
 
 def test_rescue_radius_ignores_one_stray_member():
