@@ -1,38 +1,43 @@
 {
   "dataset": "dependency_gold",
   "provider": "mock",
-  "created_at": "2026-11-19T13:53:48.638959+00:00",
-  "commit": "ea93c49",
+  "created_at": "2026-11-25T02:22:33.386417+00:00",
+  "commit": "71c5cc8",
   "metrics": {
     "n": 371,
-    "n_clusters": 22,
+    "n_clusters": 25,
     "noise": 27,
     "has_ground_truth": true,
-    "accuracy_pct": 87.20930232558139,
-    "accuracy_noise_inclusive_pct": 27.762803234501348,
-    "hungarian_accuracy_pct": 29.941860465116278,
+    "accuracy_pct": 80.86253369272237,
+    "accuracy_noise_inclusive_pct": 22.911051212938006,
+    "hungarian_accuracy_pct": 22.911051212938006,
     "noise_pct": 7.277628032345014,
     "coverage_pct": 92.72237196765498,
-    "purity_pct": 87.20930232558139,
-    "ari": 0.17493307107670147,
-    "nmi": 0.49288215682110137,
-    "v_measure": 0.49288215682110137,
-    "homogeneity": 0.761995532957523,
-    "completeness": 0.3642428054493028,
+    "accuracy_clustered_pct": 87.20930232558139,
+    "hungarian_accuracy_clustered_pct": 24.709302325581394,
+    "purity_pct": 80.86253369272237,
+    "ari": 0.13460946402729457,
+    "nmi": 0.4471336144869048,
+    "v_measure": 0.4471336144869048,
+    "ari_clustered": 0.15142551809918234,
+    "nmi_clustered": 0.4795994469889153,
+    "v_measure_clustered": 0.4795994469889154,
+    "homogeneity": 0.7711700611562534,
+    "completeness": 0.3480178593449729,
     "n_true_groups": 5,
     "confusion": {
       "rows": [
         [
-          22,
-          1,
-          2,
+          15,
+          0,
+          0,
           0,
           0
         ],
         [
-          18,
+          12,
           9,
-          2,
+          1,
           0,
           0
         ],
@@ -58,8 +63,8 @@
           11
         ],
         [
-          10,
-          3,
+          8,
+          4,
           2,
           0,
           0
@@ -93,6 +98,13 @@
           16
         ],
         [
+          7,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
           1,
           2,
           0,
@@ -107,14 +119,14 @@
           0
         ],
         [
-          5,
+          1,
           0,
           0,
-          22,
+          11,
           0
         ],
         [
-          12,
+          14,
           1,
           0,
           0,
@@ -128,9 +140,23 @@
           0
         ],
         [
-          0,
+          2,
           20,
+          1,
           0,
+          0
+        ],
+        [
+          1,
+          0,
+          0,
+          7,
+          0
+        ],
+        [
+          7,
+          0,
+          2,
           0,
           0
         ],
@@ -149,7 +175,7 @@
           0
         ],
         [
-          7,
+          9,
           0,
           0,
           0,
@@ -163,7 +189,7 @@
           0
         ],
         [
-          6,
+          7,
           0,
           1,
           0,
@@ -171,7 +197,7 @@
         ],
         [
           6,
-          1,
+          2,
           0,
           0,
           0
@@ -199,7 +225,10 @@
         18,
         19,
         20,
-        21
+        21,
+        22,
+        23,
+        24
       ],
       "group_names": [
         "Data",
@@ -214,7 +243,7 @@
     "reference_f1": 1.0,
     "n_expected_reference_edges": 0,
     "n_inferred_reference_edges": 0,
-    "n_inferred_total_edges": 255,
+    "n_inferred_total_edges": 230,
     "total_enrichment_rows": 371,
     "succeeded_enrichment_rows": 371,
     "parse_success_rate": 1.0,
@@ -223,16 +252,16 @@
     "mean_lexical_overlap": 0.0,
     "mean_domain_term_coverage": 0.0,
     "warning_rate": 0.3019,
-    "n_merge_suggestions": 2,
-    "correct_merges": 2,
-    "n_eligible_merge_pairs": 60,
+    "n_merge_suggestions": 0,
+    "correct_merges": 0,
+    "n_eligible_merge_pairs": 84,
     "merge_precision": 1.0,
-    "merge_recall": 0.0333,
-    "n_split_suggestions": 5,
-    "correct_splits": 5,
-    "n_impure_clusters": 11,
-    "split_precision": 1.0,
-    "split_recall": 0.4545,
-    "suggestion_precision": 1.0
+    "merge_recall": 0.0,
+    "n_split_suggestions": 4,
+    "correct_splits": 3,
+    "n_impure_clusters": 12,
+    "split_precision": 0.75,
+    "split_recall": 0.25,
+    "suggestion_precision": 0.75
   }
 }
