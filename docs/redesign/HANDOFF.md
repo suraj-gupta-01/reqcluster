@@ -107,6 +107,11 @@ Tests at `2282e38`: 429 passed and 1 strict xfail (unit+api); ruff clean. Accept
    - report finding #12 (by design).
 
 ## Key evidence (do not re-derive)
+- **Legacy `main` (87c6991) vs `overhaul`, end to end, 2026-11-30.** Each app used its own text prep, MiniLM on CPU and seed 42, on 10 sets.
+  - Mean ARI .420 -> .522 (+.10). Noise 9.6% -> 4.3%.
+  - Gains: stress_600 .488 -> .915, sample .237 -> .508, uav_phase2 .701 -> .908, aerospace .411 -> .498, multidomain .656 -> .716, adversarial .320 -> .360.
+  - Losses (granularity sets): uav_fms_2k .992 -> .960, dependency_gold .176 -> .147, promise .069 -> .051, bit_control .154 -> .152.
+  - Time per set is +2-24 s (20-run consensus); stress_600 is 12.9 s -> 2.4 s.
 - **Supervised ceilings (`ceiling_features.py`, 5-fold logistic regression):** aerospace .54-.60, bit_control .34-.40, sample .63-.69, promise .67-.71, adversarial .72-.77, multidomain .78-.83. The uav sets, stress_600 and dependency_gold are about 1.0.
 - **Error analysis (`docs/redesign/findings/error_analysis.md`):**
   - Remaining errors are mostly debatable gold labels: e.g. "safe mode after watchdog timeouts" is labelled Control, and "TLS 1.3" is labelled Communication.
