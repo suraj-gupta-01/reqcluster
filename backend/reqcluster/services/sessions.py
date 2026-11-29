@@ -237,6 +237,8 @@ def _graph(db_url: str, sid: int, run_id: int, edit_seq: int, artifact: str) -> 
     a = AssignmentRow
     with session_scope() as s:
         run = s.get(RunRow, run_id)
+        if run is None:  # deleted after the key was read; its file is unlinked after that commit
+            raise FileNotFoundError(artifact)
         q = (select(RequirementRow.id, RequirementRow.req_id,
                     func.substr(RequirementRow.text, 1, LABEL_CHARS),
                     a.cluster_id, a.x, a.y, a.probability)  # rounded below: Postgres lacks round(float, int)
@@ -261,8 +263,20 @@ def _graph_key(sid: int) -> tuple:
         return get_settings().database_url, sid, run.id, run.edit_seq, run.artifact
 
 
+def _read_graph(fn, sid: int):
+    """The key is read in one transaction and the run file after it, so a concurrent delete or a
+    newer run can unlink the file in between: re-read the key (404 if the session is gone)."""
+    for _ in range(3):
+        key = _graph_key(sid)
+        try:
+            return fn(*key)
+        except FileNotFoundError:
+            continue
+    raise Conflict(f"session {sid} kept changing while its graph was read; retry")
+
+
 def graph(sid: int) -> GraphOut:
-    return _graph(*_graph_key(sid))
+    return _read_graph(_graph, sid)
 
 
 @functools.lru_cache(maxsize=8)
@@ -272,7 +286,7 @@ def _graph_bytes(*key) -> bytes:
 
 def graph_json(sid: int) -> bytes:
     """Serialized graph, cached per (run, edit_seq); a route can return it as a raw Response."""
-    return _graph_bytes(*_graph_key(sid))
+    return _read_graph(_graph_bytes, sid)
 
 
 def metrics(sid: int) -> MetricsOut:

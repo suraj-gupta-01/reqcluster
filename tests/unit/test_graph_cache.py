@@ -63,3 +63,45 @@ def test_gc_removes_unreferenced_files_only():
     assert runfiles.gc() == 2
     assert not (d / "stray.npz").exists() and not (d / "half.tmp").exists()
     assert b"alpha" in sessions.graph_json(sid)
+
+
+def test_graph_read_racing_a_session_delete_is_404_not_500(monkeypatch):
+    # CI: a concurrent DELETE unlinked the run file between reading the run's key and loading it
+    import pytest
+
+    from reqcluster.errors import NotFound
+
+    init_db()
+    sid = _session("charlie")
+    real = runfiles.load
+
+    def delete_first(name):
+        monkeypatch.setattr(runfiles, "load", real)
+        sessions.delete(sid)  # lands after _graph_key, before the file is read
+        return real(name)
+
+    monkeypatch.setattr(runfiles, "load", delete_first)
+    with pytest.raises(NotFound):
+        sessions.graph_json(sid)
+
+
+def test_graph_read_after_run_deleted_is_404_not_500(monkeypatch):
+    import pytest
+
+    from reqcluster.errors import NotFound
+
+    init_db()
+    sid = _session("delta")
+    real = sessions._graph_key
+
+    def key_then_delete(s):
+        key = real(s)
+        if not getattr(key_then_delete, "done", False):
+            key_then_delete.done = True
+            sessions.delete(s)  # lands before _graph opens its transaction
+            (sessions.get_settings().runs_dir / key[4]).touch()  # file not unlinked yet
+        return key
+
+    monkeypatch.setattr(sessions, "_graph_key", key_then_delete)
+    with pytest.raises(NotFound):
+        sessions.graph_json(sid)
