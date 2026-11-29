@@ -1,4 +1,28 @@
-# Handoff (2026-11-25)
+# Handoff (2026-11-30)
+
+## Latest state (read first)
+- **Branches:** `main` == `overhaul` on GitHub. The user approved pushing `main` directly for this session. Default rule otherwise: push only when told.
+- **Docs:** `explanation.md` at the repo root explains everything: architecture, decisions with evidence, every tab, file map, measurement method and results. Its 15 Mermaid diagrams all render.
+- **E2E suites:**
+  - `uv run python scripts/e2e_api.py [--llm]` runs a real server on all endpoints and exports, reporting ARI and latency per set. 10 sets, 0 failures.
+  - `cd frontend && npm run e2e:install && npm run e2e` (with the app running) clicks all 12 tabs and every action in a browser. 17/17 pass.
+- **Legacy `main` (87c6991) vs now, end to end:** mean ARI .420 -> .522, noise 9.6% -> 4.3% (see "Key evidence").
+- **Fixed this session:**
+  - the 20-run consensus (UMAP float chaos);
+  - duplicated small topics;
+  - jobs whose outcome cannot be stored no longer hang;
+  - `.env` lines with an `export` prefix;
+  - a graph read racing a session delete (500 -> 404, found by CI);
+  - the LLM-topics UI label.
+- **External review** (pasted by the user): every claim was checked. Most were wrong or describe deliberate design; the real ones are fixed in `a2753a1`.
+- **Host notes:**
+  - A Claude session on 2026-11-27 ran `rm -rf ~/.cache/huggingface ~/.cache/ms-playwright` to free disk space. MiniLM was re-downloaded, and the e2e browser now lives in `frontend/e2e/.browsers` (git-ignored).
+  - Slow LLM = stuck `nvidia-powerd`. Fix: `sudo systemctl restart nvidia-powerd`.
+- **Open:**
+  - CJK PDF font (needs `wqy-zenhei` or `msyh.ttc`).
+  - Session delete is not in the UI (the API has it).
+  - Model upgrades need a bigger GPU (see explanation.md §4, and the chat answer on models).
+
 
 Read this first when resuming. Branch `overhaul`. Everything up to `b508e02` is pushed to `origin/overhaul`; every later commit is **local only**. Push only when the user says so.
 
