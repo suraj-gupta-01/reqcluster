@@ -1219,10 +1219,12 @@ LLM features on the RTX 2050 (qwen3.5:4b, GPU at full speed):
 | Topic discovery | ~20 s |
 | LLM topics clustering, aerospace (64 rows), full job through the API | 124 s (ARI **.663** vs .498 without the LLM) |
 | Enrichment, aerospace (64 rows) | 925 s (~14.5 s per requirement; one call each) |
+| LLM topics clustering, uav_fms_phase2_audit (120 rows) | 217 s (ARI **.964** vs .908 without the LLM) |
+| Enrichment, uav_fms_phase2_audit (120 rows) | 1,863 s (~15.5 s per requirement) |
 | Dependency tree with LLM cluster summaries, aerospace | 51.5 s (1.2 s with the mock provider) |
 | One edge explanation | 9.7 s (cached afterwards) |
 
-Measured with `uv run python scripts/e2e_api.py --llm --datasets aerospace`.
+Measured with `uv run python scripts/e2e_api.py --llm --datasets aerospace,uav_fms_phase2_audit` (0 failures).
 
 ### 18.7 The local LLM speed investigation
 
