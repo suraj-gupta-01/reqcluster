@@ -76,7 +76,7 @@ def _read_dotenv(path: Path) -> dict[str, str]:
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
-        k, v = line.split("=", 1)
+        k, v = line.removeprefix("export ").split("=", 1)  # shell-style `export KEY=value`
         k = k.strip()
         if k:
             v = v.strip()

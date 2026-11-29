@@ -1,6 +1,7 @@
 """Human corrections: moves, review, derived must/cannot constraints, constrained re-cluster."""
 import csv
 import io
+import logging
 import re
 from datetime import datetime, UTC
 
@@ -34,6 +35,9 @@ from reqcluster.services.clustering import (
 )
 from reqcluster.services.sessions import _current_run
 
+
+
+log = logging.getLogger(__name__)
 
 class ReclusterSummary(ClusteringSummary):
     moved: int
@@ -141,7 +145,10 @@ def submit(sid: int, requirement_id: int, new_cluster_id: int | None, comments: 
         s.flush()
         pks, _, labels = _ordered(s, run.id, sid)
         added = 0
-        if run.artifact and (get_settings().runs_dir / run.artifact).exists():
+        if not (run.artifact and (get_settings().runs_dir / run.artifact).exists()):
+            log.warning("run %s: run file %r missing; feedback stored without constraints",
+                        run.id, run.artifact)
+        else:
             x10 = runfiles.load(run.artifact)["x10"]
             must, cannot = C.from_correction(labels, pks.index(requirement_id), new, old, X=x10)
             want = {(min(pks[i], pks[j]), max(pks[i], pks[j]), kind)

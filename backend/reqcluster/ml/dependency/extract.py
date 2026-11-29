@@ -64,9 +64,7 @@ INPUT_VERBS = (
 
 logger = logging.getLogger(__name__)
 
-# Verb banks live in verb_lexicon.py — single source of truth shared with
-# dependency_tree.py.  Re-exported here for backwards compatibility with
-# callers/tests that imported them from this module.
+# Private aliases kept for callers/tests that imported the underscored names.
 _OUTPUT_VERBS: tuple[str, ...] = OUTPUT_VERBS
 _INPUT_VERBS: tuple[str, ...] = INPUT_VERBS
 

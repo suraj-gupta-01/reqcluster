@@ -19,6 +19,8 @@ backend/cache/
 **/data/models/
 *.pkl
 .pytest_cache/
+.ruff_cache/
+.hypothesis/
 
 # CodeGraph local index (rebuild: codegraph init)
 .codegraph/

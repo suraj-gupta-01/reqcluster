@@ -165,3 +165,21 @@ def test_cancelled_queued_job_never_starts(monkeypatch):
     called = []
     r._execute(j.id, lambda ctx: called.append(1))
     assert not called and r.get(j.id).status == "cancelled"
+
+
+def test_unstorable_result_fails_job_instead_of_retrying_forever(monkeypatch):
+    import numpy as np
+
+    class Stuck(BaseException):  # BaseException: the job's own `except Exception` must not swallow it
+        pass
+
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if len(sleeps) > 20:
+            raise Stuck("finish write retried forever")
+
+    monkeypatch.setattr(jobs.time, "sleep", sleep)
+    j = jobs.get_runner().submit("cluster", 1, lambda ctx: {"x": np.float32(1.0)})  # not JSON-serialisable
+    assert j.status == "failed" and j.error == jobs.GENERIC_ERROR

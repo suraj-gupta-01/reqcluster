@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from reqcluster import runtime
 from reqcluster.config import Settings, get_settings
@@ -110,10 +110,13 @@ class JobRunner:
                     s.execute(update(JobRow).where(JobRow.id == job_id, JobRow.status == "running")
                               .values(finished_at=_now(), **values))
                 return
-            except Exception:
+            except DBAPIError:  # database locked or down: the same write will land later
                 log.warning("job %s: status write failed (attempt %d)", job_id, attempt, exc_info=True)
                 time.sleep(delay)
                 delay = min(delay * 2, 1.0)
+            except Exception:  # the values themselves cannot be stored (e.g. a non-JSON result)
+                log.exception("job %s: could not store its outcome", job_id)
+                values = {"status": "failed", "error": GENERIC_ERROR, "message": GENERIC_ERROR}
 
     def _execute(self, job_id: str, fn: Callable[[JobContext], Any]) -> None:
         try:

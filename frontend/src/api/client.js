@@ -38,9 +38,6 @@ export async function request(path, { method = 'GET', body, query, signal, raw =
   return raw ? { data, headers: res.headers } : data
 }
 
-// Plain links cannot send X-API-Key, so downloads only work when the API needs no key.
-export const downloadUrl = (path, query) => buildUrl(path, query)
-
 export async function download(path, filename, query) {
   const headers = {}
   if (API_KEY) headers['X-API-Key'] = API_KEY

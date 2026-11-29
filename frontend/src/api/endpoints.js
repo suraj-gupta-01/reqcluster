@@ -1,4 +1,4 @@
-import { request, downloadUrl } from './client.js'
+import { request } from './client.js'
 
 const s = (sid) => `/sessions/${sid}`
 const post = (path, body, o) => request(path, { method: 'POST', body, signal: o?.signal })
@@ -44,7 +44,6 @@ export const submitFeedback = (sid, body, o) => post(`${s(sid)}/feedback`, body,
 export const getFeedback = (sid, status, o) => get(`${s(sid)}/feedback`, { status }, o)
 export const reviewFeedback = (sid, fid, decision, o) => post(`${s(sid)}/feedback/${fid}/${decision}`, undefined, o)
 export const getConstraints = (sid, o) => get(`${s(sid)}/constraints`, undefined, o)
-export const feedbackExportUrl = (sid, format) => downloadUrl(`${s(sid)}/feedback/export`, { format })
 
 export const startRecluster = (sid, o) => post(`${s(sid)}/recluster`, undefined, o)
 export const getUncertainty = (sid, topK, o) => get(`${s(sid)}/uncertainty`, { top_k: topK }, o)
@@ -54,4 +53,3 @@ export const startDependencies = (sid, body, o) => post(`${s(sid)}/dependencies`
 export const getDependencies = (sid, o) => get(`${s(sid)}/dependencies`, undefined, o)
 export const explainEdge = (sid, body, o) => post(`${s(sid)}/dependencies/explain`, body, o)
 
-export const exportUrl = (sid, fmt) => downloadUrl(`${s(sid)}/export/${fmt}`)

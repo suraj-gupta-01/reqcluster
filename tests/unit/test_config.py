@@ -67,3 +67,9 @@ def test_dotenv_quotes_and_seed_bounds(tmp_path):
     assert s.api_key == "a # b" and s.host == "127.0.0.1"
     with pytest.raises(ValueError):
         load_settings(env={"REQCLUSTER_SEED": str(2**32)}, dotenv=None)
+
+
+def test_dotenv_accepts_shell_export_prefix(tmp_path):
+    p = tmp_path / ".env"
+    p.write_text("export REQCLUSTER_API_KEY=k1  # inline comment\n")
+    assert load_settings(env={}, dotenv=p).api_key == "k1"
