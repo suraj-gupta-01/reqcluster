@@ -170,7 +170,9 @@ def run_dataset(api, ds, llm):
     check(name("feedback export"), bool(fbx))
 
     if llm:
-        api.job(api("POST", f"/sessions/{sid}/enrich", "enrich_llm", json={}, expect=202), "enrich_llm")
+        # one LLM call per requirement (~15 s each on a 4 GB GPU): the wait scales with n
+        api.job(api("POST", f"/sessions/{sid}/enrich", "enrich_llm", json={}, expect=202), "enrich_llm",
+                limit=max(1800, 40 * n))
         s = api("GET", f"/sessions/{sid}/enrichment/summary", "read").json()
         check(name("enrichment"), s.get("succeeded", 0) > 0, str(s))
         api.job(api("POST", f"/sessions/{sid}/cluster", "cluster_llm", json={"clusterer": "llm"},
@@ -212,6 +214,8 @@ def main():
                 results.append(run_dataset(api, ds, a.llm))
             except Exception as e:  # one broken dataset must not hide the others
                 check(f"{ds}/flow", False, repr(e))
+            # saved per dataset: a killed long LLM run keeps what it finished
+            a.report.write_text(json.dumps({"results": results, "failures": FAILS}, indent=2))
     finally:
         if proc:
             proc.terminate()
