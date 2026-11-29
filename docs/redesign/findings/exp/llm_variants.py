@@ -7,6 +7,7 @@ Each job runs in a subprocess with a 20 min timeout; rows append to var/cache/ga
 """
 import glob
 import json
+import re
 import logging
 import os
 import random
@@ -58,7 +59,7 @@ def _discover(tm, gw, texts, system, seed, idx=None):
     p = Prompt("topics_taxonomy", "1", system,
                {"requirements": [f"{j + 1}. {texts[i]}" for j, i in enumerate(idx)]},
                output_model=tm.Taxonomy)
-    return _dedupe(tm, gw.complete(p, lambda: tm.Taxonomy(topics=[]), None))
+    return _dedupe(tm, gw.complete(p, lambda: tm.Taxonomy.model_construct(topics=[]), None))
 
 
 def _dedupe(tm, res):
@@ -91,7 +92,7 @@ def _consolidate(tm, gw, lists):
                                           for j, t in enumerate(ls))
             for i, ls in enumerate(lists)]
     p = Prompt("topics_consolidate", "1", CONSOL_SYSTEM, {"lists": data}, output_model=tm.Taxonomy)
-    return _dedupe(tm, gw.complete(p, lambda: tm.Taxonomy(topics=[]), None))
+    return _dedupe(tm, gw.complete(p, lambda: tm.Taxonomy.model_construct(topics=[]), None))
 
 
 def job(ds, variant, r):
@@ -131,7 +132,9 @@ def job(ds, variant, r):
             topics = (_consolidate(tm, gw, lists) if lists else None)
         elif variant == "khint":
             k = max(4, len({int(x) for x in labels if x >= 0}))
-            topics = _discover(tm, gw, texts, tm.TAXONOMY_SYSTEM.replace("4 to 20", f"about {k}"), r)
+            hinted = re.sub(r"\b4 to \d+\b", f"about {k}", tm.TAXONOMY_SYSTEM, count=1)
+            assert hinted != tm.TAXONOMY_SYSTEM  # the hint must replace the range, not vanish
+            topics = _discover(tm, gw, texts, hinted, r)
         elif variant == "nocap":
             topics = _discover(tm, gw, texts, tm.TAXONOMY_SYSTEM.replace(
                 "Identify 4 to 20 non-overlapping", "Identify as many non-overlapping"), r)
