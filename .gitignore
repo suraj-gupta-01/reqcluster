@@ -28,6 +28,7 @@ backend/cache/
 # Node
 node_modules/
 frontend/dist/
+frontend/e2e/.browsers/
 
 # OS / editor
 .DS_Store

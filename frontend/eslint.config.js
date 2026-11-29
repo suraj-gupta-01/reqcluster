@@ -21,4 +21,5 @@ export default defineConfig([
       'react-hooks/set-state-in-effect': 'off',
     },
   },
+  { files: ['e2e/**/*.mjs'], languageOptions: { globals: globals.node } },
 ])
